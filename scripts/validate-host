@@ -1,0 +1,11 @@
+#!/bin/sh
+# Tier 2: full host and network integration validation.
+# Runs Tier 1 plus live GitHub pinned-archive checks, installed host CLI probes,
+# and installed skill CLI version comparisons.
+set -eu
+cd "$(dirname "$0")/.."
+./scripts/validate
+python3 -m unittest discover -s tests/host -v
+ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --host-clis
+ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --root .agents/skills --host-clis
+./scripts/check-skill-versions

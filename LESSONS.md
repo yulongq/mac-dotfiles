@@ -16,7 +16,11 @@ During the split-source hook repair, mock checks passed while a real Git layout 
 
 ## Deployment and actual use
 
-**Exclude unrelated external archives before asking chezmoi for the managed inventory.** With an empty cache, chezmoi resolves missing archives even with `--refresh-externals=never`. The [offline deployment test](tests/test_deploy.py) previews and applies ordinary files with a cold cache and an unreachable proxy. Selecting a Zsh or tmux archive still requires that archive.
+**Exclude unrelated external archives before asking chezmoi for the managed inventory.** With an empty cache, chezmoi resolves missing archives even with `--refresh-externals=never` and `--exclude=externals`, unless those archive paths are ignored via `.chezmoiignore`. Both [scripts/deploy](scripts/deploy) and [tests/test_dotfiles.py](tests/test_dotfiles.py) supply `deployIgnoredExternals` through `--override-data` so offline previews, status checks, and Tier 1 validation never touch GitHub. Selecting a Zsh or tmux archive still requires that archive.
+
+**Derive deployment source routing from the actual managed inventories and enforce complete coverage in tests.** Hardcoded path-prefix routing (`agent_path`) misrouted `.claude.json` and `.agents/skills` to `home/` while leaving 58 `agent-policy/` files and 6 `home/` files outside `TOOLS`. [scripts/deploy](scripts/deploy) now routes every selector from the disjoint chezmoi inventories of `home/` and `agent-policy/`, handles `skills`, `claude-account`, `codex-desktop`, `codex-browser`, and `bin` under one CLI (`list`, `status`, `diff`, `apply --backup-dir`), and [tests/test_deploy.py](tests/test_deploy.py) enforces disjointness and 100% target coverage.
+
+**Use one JSON decoder family across both sides of a modifier `deepEqual`, and guard whitespace and null maps.** Mixing chezmoi's `fromJson` with Sprig's `mustFromJson` decodes integers with incompatible Go types (`int64` vs `float64`), breaking semantic no-op byte preservation; unguarded `if $stdin` treats whitespace-only files as non-empty JSON/YAML, and null nested maps crash OMP's `models.yml` modifier. Every JSON modifier now uses `mustFromJson` on both sides, trims `$stdin`, and validates map types; [tests/test_agent_config.py](tests/test_agent_config.py) covers whitespace, null nested maps, and malformed inputs.
 
 **Prove the selected live inventory and the consumer separately from rendering.** Include absent targets, symlinks, and modes in the [deployment check](docs/lifecycle.md#validate). A clean target still needs the consumer's runtime check: shell command resolution, hook registration and decisions, or instruction discovery and loading. Record which boundary was checked.
 
@@ -56,7 +60,7 @@ The install helper accepted `$HOME/` and paths that resolved outside HOME, delet
 
 ## The validation entry point
 
-**Put regression checks in the command that maintainers actually run.** [scripts/validate](scripts/validate) is the shared entry point for configuration, hook, statusline, and skill checks. Adding a test file requires connecting it to that gate and accounting for its dependencies; running a subset does not establish that the gate passed.
+**Put regression checks in the command that maintainers actually run, and separate hermetic commit gates from live host/network probes.** [scripts/validate](scripts/validate) is the Tier 1 offline commit gate invoked by `.githooks/pre-push`; it must not fail when GitHub is unreachable or when an unrelated host CLI changes its `--help` output. Live GitHub pinned-archive checks (`tests/host/test_externals.py`), installed CLI contract probes (`validate-skills.rb --host-clis`), and `scripts/check-skill-versions` live in [scripts/validate-host](scripts/validate-host) (Tier 2). Adding a deterministic check requires connecting it to Tier 1; running a subset does not establish that the gate passed.
 
 The Claude Code shell suites were outside the standard runner, and Codex tests depended on undeclared, unavailable Bun. The repair integrated the shell suites and Codex contracts into the existing Python runner and connected the complete command to the local pre-push hook. That gate still does not prove host activation.
 

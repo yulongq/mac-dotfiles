@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,7 +8,16 @@ import tempfile
 import unittest
 
 
-DEPLOY = Path(__file__).resolve().parents[1] / "scripts/deploy"
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY = ROOT / "scripts/deploy"
+
+
+def load_deploy_module():
+    loader = importlib.machinery.SourceFileLoader("deploy_mod", str(DEPLOY))
+    spec = importlib.util.spec_from_loader("deploy_mod", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 class DeployTests(unittest.TestCase):
@@ -115,3 +126,91 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(settings["hostPreference"], "keep")
             self.assertEqual("shellPath" in settings, mode == "sandbox")
             self.assertEqual({p: p.read_bytes() for p in siblings}, siblings)
+
+    def test_all_managed_targets_are_covered_and_disjoint(self):
+        deploy_mod = load_deploy_module()
+        external = deploy_mod.tomllib.loads((ROOT / "home/.chezmoiexternal.toml").read_text())
+        base = [
+            "chezmoi", "--config", "/dev/null", "--config-format", "toml",
+            "--destination", str(self.dest), "--working-tree", str(ROOT),
+            "--refresh-externals=never",
+            "--override-data", json.dumps({"deployIgnoredExternals": sorted(external)}),
+        ]
+        home_files = set(subprocess.check_output(
+            [*base, "--source", str(ROOT), "managed", "--include=files,symlinks", "--exclude=scripts,encrypted,remove"],
+            env=self.env, text=True,
+        ).splitlines())
+        agent_files = set(subprocess.check_output(
+            [*base, "--source", str(ROOT / "agent-policy"), "managed", "--include=files,symlinks", "--exclude=scripts,encrypted,remove"],
+            env=self.env, text=True,
+        ).splitlines())
+        self.assertEqual(home_files & agent_files, set())
+        tool_roots = [root for paths, _ in deploy_mod.TOOLS.values() for root in paths.split()]
+        for label, files in (("home", home_files), ("agent-policy", agent_files)):
+            uncovered = sorted(f for f in files if not any(deploy_mod.under(f, r) for r in tool_roots))
+            self.assertEqual(uncovered, [], f"uncovered managed targets in {label}: {uncovered}")
+
+    def test_agent_account_desktop_browser_and_skills_routing(self):
+        account = self.dest / ".claude.json"
+        account.write_text('{"hostSecretState":"keep-me","externalEditorContext":false}\n')
+        account.chmod(0o600)
+        preview = self.deploy("diff", "claude-account", "codex-desktop", "codex-browser", "skills")
+        self.assertIn("diff .claude.json", preview.stdout)
+        self.assertNotIn("keep-me", preview.stdout + preview.stderr)
+        self.assertIn("codex-browser runtime:", preview.stderr)
+        self.assertIn("diff .agents/skills", preview.stdout)
+
+        self.deploy("apply", "claude-account", "codex-desktop", "codex-browser", "skills")
+        self.assertEqual(account.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(account.read_text())["hostSecretState"], "keep-me")
+        self.assertTrue((self.dest / ".codex/browser/config.toml").is_file())
+        self.assertTrue((self.dest / ".codex/.codex-global-state.json").is_file())
+        self.assertTrue((self.dest / ".agents/skills/commit/SKILL.md").is_file())
+        self.assertEqual(self.deploy("status", "claude-account", "codex-desktop", "codex-browser", "skills").stdout, "")
+
+        # Partial skill paths must be rejected so the exact registry cannot drift piecemeal.
+        self.deploy("diff", ".agents/skills/commit/SKILL.md", success=False)
+
+    def test_status_detects_nested_skill_drift_and_ignores_mtime_only(self):
+        self.deploy("apply", "skills", ".gitmessage")
+        self.assertEqual(self.deploy("status", "skills", ".gitmessage").stdout, "")
+
+        # Modification-time differences alone are not configuration drift.
+        skill_file = self.dest / ".agents/skills/commit/SKILL.md"
+        os.utime(skill_file, (1_700_000_000, 1_700_000_000))
+        self.assertEqual(self.deploy("status", "skills").stdout, "")
+
+        extra = self.dest / ".agents/skills/commit/unmanaged-extra.md"
+        extra.write_text("extra\n")
+        drift = self.deploy("status", "skills", success=False)
+        self.assertEqual(drift.returncode, 1)
+        self.assertIn("commit/unmanaged-extra.md", drift.stdout)
+        self.assertTrue(extra.exists())
+
+    def test_backup_dir_preserves_recovery_copies_and_rejects_checkout_path(self):
+        target = self.dest / ".gitmessage"
+        target.write_text("previous message\n")
+        account = self.dest / ".claude.json"
+        account.write_text('{"hostOnly":1}\n')
+        account.chmod(0o600)
+
+        # Refusing backup inside the checkout protects Git from capturing live state.
+        self.deploy("apply", "--backup-dir", str(ROOT / "backup-not-allowed"), ".gitmessage", success=False)
+        self.assertEqual(target.read_text(), "previous message\n")
+
+        backup = self.base / "recovery-backup"
+        self.deploy("apply", "--backup-dir", str(backup), ".gitmessage", "claude-account")
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup / ".gitmessage").read_text(), "previous message\n")
+        self.assertEqual((backup / ".claude.json").read_text(), '{"hostOnly":1}\n')
+        self.assertEqual((backup / ".claude.json").stat().st_mode & 0o777, 0o600)
+        self.assertNotEqual(target.read_text(), "previous message\n")
+
+    def test_skills_rejects_symlinked_target_with_exit_2(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep\n")
+        (self.dest / ".agents").symlink_to(outside)
+        result = self.deploy("apply", "skills", success=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue((outside / "keep.txt").exists())

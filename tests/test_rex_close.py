@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -18,7 +19,12 @@ SOURCE = ROOT / "home/dot_config/rex/actions/confirm_close.lua"
 class RexCloseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.nvim = run("asdf", "which", "nvim").stdout.strip()
+        try:
+            cls.nvim = run("asdf", "which", "nvim").stdout.strip()
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            cls.nvim = shutil.which("nvim")
+        if not cls.nvim:
+            raise unittest.SkipTest("nvim not found via asdf or PATH")
 
     def setUp(self):
         workspace = tempfile.TemporaryDirectory(prefix="mac-dotfiles-rex-close-")

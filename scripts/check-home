@@ -1,32 +1,52 @@
 #!/bin/sh
+# Thin shim delegating read-only live drift checks to scripts/deploy status.
 set -eu
 repo=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 if [ "$#" -lt 2 ]; then
   echo "Usage: scripts/check-home home|agent-policy TARGET..." >&2
   exit 2
 fi
-case "$1" in
-  home) source_dir=$repo ;;
-  agent-policy) source_dir=$repo/agent-policy ;;
+source_scope=$1
+case "$source_scope" in
+  home|agent-policy) ;;
   *) echo "Choose home or agent-policy." >&2; exit 2 ;;
 esac
 shift
-status=$(chezmoi --source "$source_dir" --refresh-externals=never status --exclude=encrypted,scripts -- "$@")
-if [ -n "$status" ]; then
-  printf '%s\n' "$status"
-  exit 1
-fi
 
-if [ "$source_dir" = "$repo/agent-policy" ]; then
-  for target do
-    if [ "${target%/}" = "$HOME/.agents/skills" ]; then
-      # chezmoi checks managed files; rsync also finds destination-only nested files.
-      status=$(rsync -rlni --delete -- "$source_dir/dot_agents/exact_skills/" "${target%/}/")
-      status=$(printf '%s\n' "$status" | sed -n '/^\*deleting /p')
-      if [ -n "$status" ]; then
-        printf '%s\n' "$status"
-        exit 1
-      fi
-    fi
-  done
-fi
+[ -n "${HOME:-}" ] || {
+  echo "HOME is not set" >&2
+  exit 2
+}
+
+home_real=$(python3 -c 'import os, sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$HOME")
+exec python3 - "$repo" "$source_scope" "$home_real" "$@" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo, source_scope, home_real, *raw_targets = sys.argv[1:]
+home = Path(home_real)
+selectors = []
+for raw in raw_targets:
+    p = Path(os.path.expanduser(raw))
+    if p.is_absolute():
+        # Preserve symlink path structure under HOME when computing relative selector.
+        expanded_home = Path(os.path.expanduser(os.environ["HOME"]))
+        try:
+            rel = p.relative_to(expanded_home)
+        except ValueError:
+            try:
+                rel = Path(os.path.realpath(p)).relative_to(home)
+            except ValueError:
+                sys.stderr.write(f"Target is outside HOME: {raw}\n")
+                sys.exit(2)
+        selectors.append(rel.as_posix())
+    else:
+        selectors.append(raw.rstrip("/"))
+
+result = subprocess.run(
+    [str(Path(repo) / "scripts/deploy"), "-q", "--dest", str(home), "--source", source_scope, "status", *selectors]
+)
+sys.exit(result.returncode)
+PY

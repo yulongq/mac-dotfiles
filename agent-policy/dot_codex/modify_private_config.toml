@@ -2,7 +2,9 @@
 {{- $selection := includeTemplate "execution-mode" . | fromJson -}}
 {{- $managed := includeTemplate "codex/config.toml" . | fromToml -}}
 {{- $stdin := .chezmoi.stdin -}}
-{{- $current := $stdin | fromToml -}}
+{{- $current := dict -}}
+{{- if trim $stdin -}}{{- $current = $stdin | fromToml -}}{{- end -}}
+{{- if not (kindIs "map" $current) -}}{{- fail "expected a Codex config TOML table" -}}{{- end -}}
 {{- $out := deepCopy $current -}}
 {{- if $selection.baseline -}}
   {{- $out = mergeOverwrite $out $managed -}}

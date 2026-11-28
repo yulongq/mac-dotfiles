@@ -34,7 +34,9 @@ class AgentHookTests(unittest.TestCase):
                 path = checkout / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
-            run("git", "init", "--quiet", str(checkout))
+            run("git", "init", "--quiet", str(checkout), env={
+                **os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            })
             relative = "dot_claude/hooks/executable_pre-edit-warn-chezmoi.sh.tmpl"
             (policy / relative).parent.mkdir(parents=True)
             shutil.copy2(POLICY / relative, policy / relative)
@@ -56,9 +58,10 @@ class AgentHookTests(unittest.TestCase):
                     self.assertEqual(actual, decision)
 
     def test_claude_hooks_and_statusline(self):
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
         for script in sorted((POLICY / "dot_claude").glob("*/*.test.sh")):
             with self.subTest(script=script.name):
-                result = subprocess.run(["bash", str(script)], text=True,
+                result = subprocess.run(["bash", str(script)], env=env, text=True,
                                         capture_output=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

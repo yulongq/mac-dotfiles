@@ -10,10 +10,15 @@ require "timeout"
 require "tmpdir"
 require "yaml"
 
-options = { smoke: false }
+options = { scripts: false, host_clis: false }
 OptionParser.new do |opts|
   opts.on("--root PATH", "Validate only the skills in PATH") { |value| options[:root] = value }
-  opts.on("--smoke", "Run local CLI contract and shell syntax checks") { options[:smoke] = true }
+  opts.on("--scripts", "Run offline shell syntax and isolated script behavior checks") { options[:scripts] = true }
+  opts.on("--host-clis", "Run live host CLI contract probes") { options[:host_clis] = true }
+  opts.on("--smoke", "Run both --scripts and --host-clis checks") do
+    options[:scripts] = true
+    options[:host_clis] = true
+  end
 end.parse!
 
 root = options[:root] ? Pathname.new(options[:root]).expand_path : Pathname.new(__dir__).parent
@@ -208,7 +213,7 @@ smoke_commands.each do |smoke_label, _command, _expected_output|
   warnings << "CLI_SMOKE_COMMANDS: #{smoke_label.inspect} does not match any known skill" unless source_names.include?(skill)
 end
 
-if options[:smoke]
+if options[:scripts]
   Dir.glob(root.join("review/scripts/*.sh").to_s).sort.each do |script|
     errors << "#{rel(script, repo)}: bash -n failed" unless system("bash", "-n", script)
   end
@@ -390,7 +395,9 @@ if options[:smoke]
       end
     end
   end
+end
 
+if options[:host_clis]
   smoke_commands.each do |label, command, expected_output|
     unless system("which", command.first, out: File::NULL, err: File::NULL)
       errors << "smoke: #{command.first} not found, skipped #{label}"

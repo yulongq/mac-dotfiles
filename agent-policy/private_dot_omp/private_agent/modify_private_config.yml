@@ -2,7 +2,8 @@
 {{- $settings := includeTemplate "omp/config.yml" . | fromYaml -}}
 {{- $stdin := .chezmoi.stdin -}}
 {{- $current := dict -}}
-{{- if $stdin -}}{{- $current = fromYaml $stdin -}}{{- end -}}
+{{- if trim $stdin -}}{{- $current = fromYaml $stdin -}}{{- end -}}
+{{- if not (kindIs "map" $current) -}}{{- fail "expected an OMP config YAML mapping" -}}{{- end -}}
 {{- $out := mergeOverwrite (deepCopy $current) $settings -}}
 {{- if deepEqual $current $out -}}
   {{- $stdin -}}

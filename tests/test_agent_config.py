@@ -284,6 +284,7 @@ enabled = true
         script = checkout / "scripts/check-home"
         script.parent.mkdir()
         shutil.copy2(ROOT / "scripts/check-home", script)
+        shutil.copy2(ROOT / "scripts/deploy", checkout / "scripts/deploy")
         target = self.destination / ".agents/skills"
         shutil.copytree(source.parent, target)
         command = [str(script), "agent-policy", str(target)]
@@ -509,6 +510,41 @@ tier: {openai: priority}
         target.write_text(target.read_text().replace("model_context_window = 400000\n", ""))
         self.apply(relative)
         self.assertNotIn("model_context_window", tomllib.loads(target.read_text()))
+
+    def test_modifiers_handle_whitespace_null_maps_and_malformed_inputs(self):
+        # Whitespace-only files initialize cleanly instead of failing deserialization.
+        for relative in (
+            ".claude.json",
+            ".claude/settings.json",
+            ".codex/config.toml",
+            ".pi/agent/settings.json",
+            ".omp/agent/config.yml",
+            ".omp/agent/models.yml",
+        ):
+            with self.subTest(whitespace=relative):
+                target = self.apply(relative, "  \n\t\n")
+                self.assertTrue(target.read_text().strip())
+
+        # Malformed existing files fail without clobbering the destination bytes.
+        for relative, bad in (
+            (".claude.json", "{not-json\n"),
+            (".claude/settings.json", "{not-json\n"),
+            (".pi/agent/settings.json", "[]\n"),
+            (".codex/config.toml", "broken = [\n"),
+        ):
+            with self.subTest(malformed=relative):
+                target = self.destination / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(bad)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.apply(relative)
+                self.assertEqual(target.read_text(), bad)
+
+        # Null nested headers in OMP models.yml must not crash the modifier.
+        models = self.apply(".omp/agent/models.yml", "providers:\n  magpie:\n    headers: null\n")
+        provider = self.read_yaml(models)["providers"]["magpie"]
+        self.assertEqual(provider["headers"], {"User-Agent": "omp"})
+        self.assertTrue(provider["models"])
 
 
 if __name__ == "__main__":

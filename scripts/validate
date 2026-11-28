@@ -1,7 +1,7 @@
 #!/bin/sh
+# Tier 1: hermetic offline commit gate (also invoked by .githooks/pre-push).
 set -eu
 cd "$(dirname "$0")/.."
 python3 -m unittest discover -s tests -v
-ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --smoke
-ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --root .agents/skills --smoke
-scripts/check-skill-versions
+ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --scripts
+ruby agent-policy/dot_agents/exact_skills/scripts/validate-skills.rb --root .agents/skills --scripts

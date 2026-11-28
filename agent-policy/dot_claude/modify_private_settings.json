@@ -1,9 +1,9 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- $selection := includeTemplate "execution-mode" . | fromJson -}}
-{{- $managed := includeTemplate "claude/settings.json" . | fromJson -}}
+{{- $managed := includeTemplate "claude/settings.json" . | mustFromJson -}}
 {{- $stdin := .chezmoi.stdin -}}
 {{- $current := dict -}}
-{{- if $stdin -}}{{- $current = fromJson $stdin -}}{{- end -}}
+{{- if trim $stdin -}}{{- $current = mustFromJson $stdin -}}{{- end -}}
 {{- if not (kindIs "map" $current) -}}{{- fail "expected a Claude Code settings object" -}}{{- end -}}
 {{- $out := deepCopy $current -}}
 {{- if $selection.baseline -}}

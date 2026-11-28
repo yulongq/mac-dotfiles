@@ -2,6 +2,7 @@
 """Render and exercise dotfiles using temporary homes, without installing tools."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -33,14 +34,26 @@ class DotfilesTests(unittest.TestCase):
             "export DOTFILES_PROFILE_FIXTURE=retained\n"
             'source "$HOME/.pathrc" && export DOTFILES_PROFILE_SUFFIX=preserved\n'
         )
+        cls.external = sorted(tomllib.loads((ROOT / "home/.chezmoiexternal.toml").read_text()))
         cls.chezmoi = [
             "chezmoi", "--config", "/dev/null", "--config-format", "toml",
             "--source", str(ROOT), "--destination", str(cls.destination),
             "--persistent-state", str(cls.base / "state"),
             "--cache", str(cls.base / "cache"),
             "--refresh-externals=never", "--no-tty",
+            "--override-data", json.dumps({"deployIgnoredExternals": cls.external}),
         ]
-        run(*cls.chezmoi, "apply", "--exclude=scripts,encrypted")
+        run(*cls.chezmoi, "apply", "--exclude=externals,scripts,encrypted")
+        # Stub pinned Zsh plugins for hermetic offline shell validation;
+        # live GitHub archive extraction is exercised in tests/host/test_externals.py.
+        for plugin in (
+            ".config/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh",
+            ".config/zsh/plugins/zsh-history-substring-search/zsh-history-substring-search.zsh",
+            ".config/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh",
+        ):
+            stub = cls.destination / plugin
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            stub.write_text("# Offline stub for Tier 1 shell validation.\n")
 
     def expansions(self, destination, names):
         # abbr expand interprets escapes when printing; inspect loaded values verbatim.
@@ -73,7 +86,10 @@ class DotfilesTests(unittest.TestCase):
 
     def test_abbreviation_literal_rendering(self):
         command = 'printf \'%s\\n\' "$HOME" "$(touch "$HOME/SHOULD_NOT_EXIST")" *.md'
-        overrides = json.dumps({"abbreviations": {"literal_test": {"literal-test": {"command": command}}}})
+        overrides = json.dumps({
+            "deployIgnoredExternals": self.external,
+            "abbreviations": {"literal_test": {"literal-test": {"command": command}}},
+        })
         rendered = run(*self.chezmoi, "--override-data", overrides, "cat", str(self.destination / ABBREVIATIONS)).stdout
         with tempfile.TemporaryDirectory(dir=self.base, prefix="literal-") as directory:
             destination = Path(directory)
@@ -198,7 +214,9 @@ class DotfilesTests(unittest.TestCase):
         for source in (self.destination / ".config/nvim").glob("*.json"):
             json.loads(source.read_text())
         run("zsh", "-n", str(self.destination / ".config/zsh-abbr/abbreviations.zsh"))
-        run("git", "config", "--file", str(self.destination / ".gitconfig"), "--get", "core.editor")
+        run("git", "config", "--file", str(self.destination / ".gitconfig"), "--get", "core.editor",
+            env={"HOME": str(self.destination), "PATH": os.environ["PATH"],
+                 "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"})
 
     def test_setup_rex_selects_connected_app_and_stops_before_preference_writes(self):
         with tempfile.TemporaryDirectory(dir=self.base, prefix="rex-setup-") as directory:

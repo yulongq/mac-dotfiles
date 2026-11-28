@@ -2,7 +2,7 @@
 {{- $selection := includeTemplate "execution-mode" . | fromJson -}}
 {{- $stdin := .chezmoi.stdin -}}
 {{- $current := dict -}}
-{{- if $stdin -}}{{- $current = mustFromJson $stdin -}}{{- end -}}
+{{- if trim $stdin -}}{{- $current = mustFromJson $stdin -}}{{- end -}}
 {{- if not (kindIs "map" $current) -}}{{- fail "Pi settings must be a JSON object" -}}{{- end -}}
 {{- $out := deepCopy $current -}}
 {{- if $selection.baseline -}}

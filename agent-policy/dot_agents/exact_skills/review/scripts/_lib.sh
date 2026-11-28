@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
 # Shared utilities for review scripts. Source, don't execute.
 
-# validate_path_file_nul <nul-delimited-file> [classified-ordinary-file]
-# Both files carry NUL-delimited paths; ordinary classifications need non-value evidence.
-# Returns 2 for invalid input, 4 for declared env inputs, and 5 for unresolved hints.
-validate_path_file_nul() {
-  if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "${0##*/}: usage: validate_path_file_nul <path-list> [classified-ordinary-list]" >&2
-    return 2
-  fi
-  local input_file="$1" ordinary_file="${2:-}" list_file
-  for list_file in "$input_file" "$ordinary_file"; do
-    [ -z "$list_file" ] && continue
-    if [ ! -r "$list_file" ] || [ -d "$list_file" ]; then
-      echo "${0##*/}: cannot read path list: $list_file" >&2
-      return 2
-    fi
-  done
+_validate_path_stream_nul() {
+  local ordinary_file="${1:-}"
   # "entry" not "path": zsh ties $path to $PATH, so `local path` would blank PATH in the function.
   local entry normalized category ordinary_entry
   local refused=0
@@ -69,7 +55,7 @@ validate_path_file_nul() {
     if [ "$category" != ordinary ]; then
       printf '%s: %s %q\n' "${0##*/}" "$category" "$entry" >&2
     fi
-  done < "$input_file" || return $?
+  done || return $?
   if [ "$ciphertext_candidates" -gt 0 ]; then
     echo "${0##*/}: found $ciphertext_candidates ciphertext candidate path(s)" >&2
     echo "${0##*/}: confirm encryption before reading any body; confirmed ciphertext stays opaque" >&2
@@ -84,6 +70,35 @@ validate_path_file_nul() {
     return 5
   fi
   return 0
+}
+
+# validate_path_file_nul <nul-delimited-file> [classified-ordinary-file]
+# Both files carry NUL-delimited paths; ordinary classifications need non-value evidence.
+# Returns 2 for invalid input, 4 for declared env inputs, and 5 for unresolved hints.
+validate_path_file_nul() {
+  if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "${0##*/}: usage: validate_path_file_nul <path-list> [classified-ordinary-list]" >&2
+    return 2
+  fi
+  local input_file="$1" ordinary_file="${2:-}"
+  if [ "$input_file" != "/dev/stdin" ] && [ "$input_file" != "-" ]; then
+    if [ ! -r "$input_file" ] || [ -d "$input_file" ]; then
+      echo "${0##*/}: cannot read path list: $input_file" >&2
+      return 2
+    fi
+  fi
+  if [ -n "$ordinary_file" ]; then
+    if [ ! -r "$ordinary_file" ] || [ -d "$ordinary_file" ]; then
+      echo "${0##*/}: cannot read path list: $ordinary_file" >&2
+      return 2
+    fi
+  fi
+  # Read fd 0 directly for /dev/stdin so strict macOS sandboxes do not fail opening the path.
+  if [ "$input_file" = "/dev/stdin" ] || [ "$input_file" = "-" ]; then
+    _validate_path_stream_nul "$ordinary_file"
+  else
+    _validate_path_stream_nul "$ordinary_file" < "$input_file"
+  fi
 }
 
 # Validate diff paths between two refs, with an optional classified-ordinary file.

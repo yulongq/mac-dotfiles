@@ -8,14 +8,15 @@ The environment uses Zsh with YAML-defined abbreviations and pinned plugin archi
 
 ## Deploy selected targets
 
-Run `scripts/deploy list` in this checkout to find tool names. Give `diff` and `apply` the same arguments. This example selects one dotfile, the kitty configuration, and the execution mode of two agents.
+Run `scripts/deploy list` in this checkout to find tool names. Give `status`, `diff`, and `apply` the same arguments; pass `--backup-dir PATH` (outside the checkout) to `apply` to snapshot replaced non-secret files before writing. This example selects one dotfile, the kitty configuration, and the execution mode of two agents.
 
 ```sh
+scripts/deploy status .gitignore_global kitty claude=sandbox pi=host
 scripts/deploy diff .gitignore_global kitty claude=sandbox pi=host
-scripts/deploy apply .gitignore_global kitty claude=sandbox pi=host
+scripts/deploy apply --backup-dir /tmp/dotfiles-backup .gitignore_global kitty claude=sandbox pi=host
 ```
 
-Use an agent name such as `codex` to deploy its baseline CLI configuration. Use `codex=host` by itself to switch only its execution policy. To rebuild the baseline with a particular mode, list both selectors. The [agent deployment instructions](agent-policy/README.md#execution-modes) describe the covered operations and the fresh-session checks for each tool.
+Use an agent name such as `codex` to deploy its baseline CLI configuration. Use `codex=host` by itself to switch only its execution policy. To rebuild the baseline with a particular mode, list both selectors. Opt-in selectors cover the remaining managed surfaces (`bin`, `claude-account`, `codex-desktop`, `codex-browser`, and `skills`). `scripts/check-home` and `scripts/install-skills` remain thin shims over `scripts/deploy`. The [agent deployment instructions](agent-policy/README.md#execution-modes) describe the covered operations and the fresh-session checks for each tool.
 
 ## Layout
 
@@ -35,13 +36,21 @@ Use an agent name such as `codex` to deploy its baseline CLI configuration. Use 
 
 ## Validate
 
-Install the [validation prerequisites](docs/setup.md#install-tools), then check the current checkout with:
+Install the [validation prerequisites](docs/setup.md#install-tools), then run the hermetic offline commit gate from the checkout root:
 
 ```sh
 scripts/validate
 ```
 
-Validation renders into unique temporary homes, checks repeated application for drift, parses shell/config syntax, verifies PATH selection with synthetic runtimes and abbreviation loading with the installed zsh-abbr, and exercises configuration creation, application, and retirement. The Python suite also runs the Claude Code hook/statusline scripts and the Codex hook contracts; Bun is not required. Agent modifier tests use synthetic host settings to check field preservation, replacement, initialization, and explicit retirement. Both skill registries receive structural and CLI smoke checks. The shell suite downloads the declared plugin archives into a temporary cache, so internet access to GitHub is required. Validation never starts agents, installs packages, accesses real private environment files, or switches the active chezmoi source. Runtime-selection tests establish PATH behavior; they do not substitute for Java/Node/project builds or GUI acceptance.
+`scripts/validate` (Tier 1) requires no network access and no third-party Agent CLIs on `PATH`. It renders into unique temporary homes with externals excluded, checks repeated application for drift, parses shell/config syntax, verifies PATH selection with synthetic runtimes and abbreviation loading with the installed zsh-abbr, asserts complete disjoint target coverage in `scripts/deploy`, runs the Claude Code hook/statusline scripts and Codex hook contracts, verifies Markdown links across the repository, exercises Agent modifier preservation/edge cases, and runs offline skill frontmatter, link, and script checks (`validate-skills.rb --scripts`).
+
+Run the live host and network integration check after upgrading installed CLIs, editing skills, or updating pinned external archives:
+
+```sh
+scripts/validate-host
+```
+
+`scripts/validate-host` (Tier 2) runs `scripts/validate` plus live GitHub pinned-archive extraction and real Zsh plugin loading (`tests/host/test_externals.py`), installed host CLI contract probes (`validate-skills.rb --host-clis`), and live skill CLI version checks (`scripts/check-skill-versions`). Neither tier starts agents, installs packages, accesses real private environment files, or switches the active chezmoi source; runtime-selection tests do not substitute for Java/Node/project builds or GUI acceptance.
 
 Enable validation before pushes from this checkout with `git config --local core.hooksPath .githooks`. Inspect any existing local hook selection before replacing it. The hook runs `scripts/validate` from an isolated archive of each distinct commit targeted by the pushed refs and aborts the push if a check fails. Ref deletions and tags that do not target commits have no source snapshot to check.
 

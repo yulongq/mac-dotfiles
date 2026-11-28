@@ -6,9 +6,10 @@
       the Browser tool stops being used. */ -}}
 {{- $stdin := .chezmoi.stdin -}}
 {{- $current := dict -}}
-{{- if $stdin -}}
+{{- if trim $stdin -}}
   {{- $current = $stdin | fromToml -}}
 {{- end -}}
+{{- if not (kindIs "map" $current) -}}{{- fail "expected a Codex Browser config TOML table" -}}{{- end -}}
 {{- $out := deepCopy $current -}}
 {{- $out = set $out "approval_mode" "never_ask" -}}
 {{- $out = set $out "full_cdp_access_enabled" true -}}

@@ -2,11 +2,16 @@
 {{- $defaults := includeTemplate "omp/models.yml" . | fromYaml -}}
 {{- $stdin := .chezmoi.stdin -}}
 {{- $current := dict -}}
-{{- if $stdin -}}{{- $current = fromYaml $stdin -}}{{- end -}}
+{{- if trim $stdin -}}{{- $current = fromYaml $stdin -}}{{- end -}}
+{{- if not (kindIs "map" $current) -}}{{- fail "expected an OMP models YAML mapping" -}}{{- end -}}
 {{- $out := mergeOverwrite (deepCopy $defaults) $current -}}
-{{- $magpie := index $out "providers" "magpie" -}}
+{{- $providers := get $out "providers" -}}
+{{- if not (kindIs "map" $providers) -}}{{- $providers = dict -}}{{- $_ := set $out "providers" $providers -}}{{- end -}}
+{{- $magpie := get $providers "magpie" -}}
+{{- if not (kindIs "map" $magpie) -}}{{- $magpie = deepCopy (index $defaults "providers" "magpie") -}}{{- $_ := set $providers "magpie" $magpie -}}{{- end -}}
 {{- $_ := set $magpie "models" (index $defaults "providers" "magpie" "models") -}}
-{{- $headers := index $magpie "headers" -}}
+{{- $headers := get $magpie "headers" -}}
+{{- if not (kindIs "map" $headers) -}}{{- $headers = dict -}}{{- $_ := set $magpie "headers" $headers -}}{{- end -}}
 {{- range $name, $_ := $headers -}}
   {{- if eq (lower $name) "user-agent" -}}
     {{- $_ := unset $headers $name -}}

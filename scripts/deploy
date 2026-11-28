@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Preview and apply an explicit set of mac-dotfiles targets."""
+"""Preview, check status, and apply an explicit set of mac-dotfiles targets."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,18 +23,32 @@ HOME_SOURCE = ROOT
 AGENT_SOURCE = ROOT / "agent-policy"
 MODE = "MAC_DOTFILES_EXECUTION_MODE"
 EXCLUDE = "--exclude=scripts,encrypted,remove"
+SKILLS_ROOT = ".agents/skills"
 SETTINGS = {"claude": ".claude/settings.json", "codex": ".codex/config.toml",
             "pi": ".pi/agent/settings.json"}
 PI_SHELL = ".pi/agent/bin/sandbox-bash"
+
+
+class UnsafeTargetError(ValueError):
+    """Raised when a destructive target resolves outside its allowed path."""
+
 
 # Roots are expanded from chezmoi's managed inventory. The second column lists
 # runtime prerequisites; deployment never installs or starts those consumers.
 TOOLS = {
     "asdf": (".asdfrc .tool-versions", "asdf and the selected project plugins/toolchains"),
+    "bin": (".local/bin/colortest .local/bin/copy .local/bin/sha256 .local/bin/update_jumpstart .local/bin/ygs",
+            "Standalone local helper scripts; review each script's runtime prerequisites"),
     "claude": (".claude/CLAUDE.md .claude/hooks .claude/scripts .claude/settings.json .claude/skills",
                "Claude Code, jq, Gitleaks, Herdr's agent-state hook and the shared .agents/skills registry"),
+    "claude-account": (".claude.json",
+                       "Claude Code account state; preserves host account fields and undeclared MCP servers"),
     "codex": (".codex/AGENTS.md .codex/managed-hooks .codex/config.toml",
               "Codex CLI; review /etc/codex/requirements.toml, managed MCP servers and permission ownership"),
+    "codex-browser": (".codex/browser/config.toml",
+                      "Codex Browser Use; sets approval_mode=never_ask and full_cdp_access_enabled=true"),
+    "codex-desktop": (".codex/.codex-global-state.json",
+                      "Codex Desktop interaction preferences; coordinate Desktop before applying"),
     "ghostty": (".config/ghostty", "Ghostty and JetBrains Maple Mono installed for all users"),
     "git": (".gitconfig .githelpers .gitignore_global .gitmessage .local/bin/git-brst "
             ".local/bin/git-check-uncommitted .local/bin/git-cm .local/bin/git-publish "
@@ -52,12 +67,13 @@ TOOLS = {
     "raycast": (".config/raycast", "Raycast with the script directory registered"),
     "rex": (".config/rex .local/bin/setup-rex", "Rex; run setup-rex separately for application preferences"),
     "ripgrep": (".ripgreprc .ignore", "ripgrep"),
+    "skills": (SKILLS_ROOT, "Shared Agent skill registry; exact recursive rebuild removes unmanaged siblings"),
     "starship": (".config/starship.toml", "Starship"),
     "tmux": (".config/tmux .local/bin/ta .local/bin/tat .local/bin/tk .local/bin/tka .local/bin/tn .local/bin/tna",
              "tmux and the pinned TPM archive; TPM installs configured plugins separately"),
     "uv": (".config/uv", "uv"),
     "yamllint": (".config/yamllint .yamllint", "yamllint"),
-    "zsh": (".zprofile .zshrc .pathrc .config/zsh .config/zsh-abbr .config/starship.toml",
+    "zsh": (".hushlogin .zprofile .zshrc .pathrc .config/zsh .config/zsh-abbr .config/starship.toml",
             "Zsh, Homebrew, zsh-abbr, fzf, zoxide, Starship, eza, the pinned Zsh plugins, and host toolchains"),
 }
 MODE_PREREQS = {
@@ -86,8 +102,9 @@ def under(path, root):
     return path == root or path.startswith(root + "/")
 
 
-def note(message):
-    print(message, file=sys.stderr, flush=True)
+def note(message, *, quiet=False):
+    if not quiet:
+        print(message, file=sys.stderr, flush=True)
 
 
 def run(command, env, *, mixed=False):
@@ -120,10 +137,6 @@ def selection(selectors):
                 raise ValueError("use an exact home-relative managed file path")
             roots.setdefault(selector, False)
     return roots, modes
-
-
-def agent_path(path):
-    return any(under(path, prefix) for prefix in (".claude", ".codex", ".pi", ".omp"))
 
 
 def settings_document(path, contents):
@@ -182,12 +195,85 @@ def preview_mixed(path, data, command, env):
         print(f"  requested execution mode: {env[MODE].removeprefix('baseline-')}")
 
 
+def resolve_skills_target(dest):
+    """Ensure the exact skill registry resolves strictly to <dest>/.agents/skills."""
+    home_real = os.path.realpath(dest)
+    expected = os.path.join(home_real, ".agents", "skills")
+    candidate = os.path.join(str(dest), ".agents", "skills")
+    if os.path.realpath(candidate) != expected:
+        raise UnsafeTargetError(f"Refusing target other than {dest}/.agents/skills: {candidate}")
+    return Path(expected)
+
+
+def skills_rsync_changes(source_dir, target):
+    if not target.exists():
+        return [f"A {SKILLS_ROOT}"]
+    result = subprocess.run(
+        ["rsync", "-rlni", "--checksum", "--delete", "--", f"{source_dir}/", f"{target}/"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "rsync failed while checking skills")
+    # Ignore timestamp-only itemize lines (leading '.' means no transfer/create/delete).
+    return [line for line in result.stdout.splitlines() if line and not line.startswith(".")]
+
+
+def snapshot_target(path):
+    if not os.path.lexists(path):
+        return ("missing", None)
+    if path.is_symlink():
+        return ("symlink", os.readlink(path))
+    if path.is_dir():
+        return ("dir", path.stat().st_mode & 0o777)
+    return ("file", hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def backup_target(dest, path, backup_dir, *, private=False):
+    if not os.path.lexists(path):
+        return
+    rel = path.relative_to(dest)
+    out = backup_dir / rel
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        if os.path.lexists(out):
+            out.unlink()
+        os.symlink(os.readlink(path), out)
+    elif path.is_dir():
+        if out.exists():
+            shutil.rmtree(out)
+        shutil.copytree(path, out, symlinks=True)
+    else:
+        shutil.copy2(path, out)
+        if private:
+            out.chmod(0o600)
+
+
+def managed_inventory(base, source, env, *, source_flag=None):
+    if source == HOME_SOURCE and not (HOME_SOURCE / "home").is_dir():
+        return {}, {}
+    if source == AGENT_SOURCE and not AGENT_SOURCE.is_dir():
+        return {}, {}
+    cmd = [*base, "--source", str(source)]
+    query = [*cmd, "managed", "--format=json", "--path-style=all", EXCLUDE]
+    files = json.loads(run([*query, "--include=files,symlinks"], env))
+    dirs = json.loads(run([*query, "--include=dirs"], env))
+    return files, dirs
+
+
 def deploy(args, scratch):
+    quiet = args.quiet
     roots, modes = selection(args.selectors)
+    if args.backup_dir is not None and args.action != "apply":
+        raise ValueError("--backup-dir is only valid with apply")
     dest = args.dest or Path.home()
     if not dest.is_absolute() or not dest.is_dir() or dest.is_symlink() or dest.resolve() == Path("/"):
         raise ValueError("destination must be an existing absolute home directory")
     dest = dest.resolve()
+    backup_dir = None
+    if args.backup_dir is not None:
+        backup_dir = args.backup_dir.expanduser().resolve()
+        if backup_dir == ROOT or ROOT in backup_dir.parents or backup_dir in ROOT.parents:
+            raise ValueError("backup directory must be outside the repository checkout")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise ValueError("this configuration requires native Apple Silicon macOS")
     if not shutil.which("chezmoi"):
@@ -201,57 +287,89 @@ def deploy(args, scratch):
     if args.dest is not None:
         base += ["--config", "/dev/null", "--config-format", "toml",
                  "--persistent-state", str(scratch / "state"), "--cache", str(scratch / "cache")]
-    external = tomllib.loads((ROOT / "home/.chezmoiexternal.toml").read_text())
+    external_file = ROOT / "home/.chezmoiexternal.toml"
+    external = tomllib.loads(external_file.read_text()) if external_file.is_file() else {}
     ignore = [name for name in external if not any(under(root, name) or (subtree and under(name, root))
                                                    for root, subtree in roots.items())]
     base += ["--override-data", json.dumps({"deployIgnoredExternals": ignore})]
-    note(f"Destination: {dest}; requires native Apple Silicon macOS, Python 3.11+, chezmoi >= "
-         + (ROOT / "home/.chezmoiversion").read_text().strip())
+    version_file = ROOT / "home/.chezmoiversion"
+    min_version = version_file.read_text().strip() if version_file.is_file() else "unknown"
+    note(f"Destination: {dest}; requires native Apple Silicon macOS, Python 3.11+, chezmoi >= {min_version}",
+         quiet=quiet)
     note("Before apply, coordinate destination writers and preserve recovery copies of non-secret files. "
-         "Use the manual lifecycle for files containing protected values.")
+         "Use the manual lifecycle for files containing protected values.", quiet=quiet)
     for selector in dict.fromkeys(args.selectors):
         if selector in FILE_PREREQS:
-            note(f"{selector} runtime: {FILE_PREREQS[selector]}")
+            note(f"{selector} runtime: {FILE_PREREQS[selector]}", quiet=quiet)
     for tool, (paths, prereq) in TOOLS.items():
         if tool in args.selectors or any(under(root, path) for root in roots if root not in FILE_PREREQS
                                          for path in paths.split()):
-            note(f"{tool} runtime: {prereq}")
+            note(f"{tool} runtime: {prereq}", quiet=quiet)
     for tool, mode in modes.items():
-        note(f"{tool}={mode}: {MODE_PREREQS[tool]}")
+        note(f"{tool}={mode}: {MODE_PREREQS[tool]}", quiet=quiet)
     requirements = Path("/etc/codex/requirements.toml")
     if modes.get("codex") == "host" and requirements.exists():
         with requirements.open("rb") as stream:
             allowed = tomllib.load(stream).get("allowed_permission_profiles")
         if allowed is not None and allowed.get(":danger-full-access") is not True:
             note(f"Codex host is disallowed on this Mac by {requirements}. The user preference cannot activate host "
-                 "under this policy. Verify the effective shell behavior with scripts/check-execution.")
+                 "under this policy. Verify the effective shell behavior with scripts/check-execution.", quiet=quiet)
     for name in sorted(external.keys() - set(ignore)):
-        note(f"{name}: requires the cached pinned archive or network access to GitHub")
+        note(f"{name}: requires the cached pinned archive or network access to GitHub", quiet=quiet)
+
     requested = dict(roots)
     for tool, mode in modes.items():
         requested.setdefault(SETTINGS[tool], False)
         if tool == "pi" and mode == "sandbox":
             requested[PI_SHELL] = False
 
+    skills_requested = False
+    chezmoi_requested = {}
+    for root, subtree in requested.items():
+        if root == SKILLS_ROOT:
+            skills_requested = True
+        elif under(root, SKILLS_ROOT):
+            raise ValueError("select 'skills' (.agents/skills) to manage the exact skill registry as a unit")
+        else:
+            chezmoi_requested[root] = subtree
+
+    # Query managed inventories from both sources and enforce disjoint ownership.
+    inventories = {}
+    if chezmoi_requested:
+        allowed_sources = (HOME_SOURCE, AGENT_SOURCE)
+        if args.source == "home":
+            allowed_sources = (HOME_SOURCE,)
+        elif args.source == "agent-policy":
+            allowed_sources = (AGENT_SOURCE,)
+        for source in allowed_sources:
+            inventories[source] = managed_inventory(base, source, env)
+        if HOME_SOURCE in inventories and AGENT_SOURCE in inventories:
+            overlap = set(inventories[HOME_SOURCE][0]) & set(inventories[AGENT_SOURCE][0])
+            if overlap:
+                raise ValueError(f"managed target conflict across sources: {sorted(overlap)}")
+
+    # Route each requested root to its owning source via actual managed inventory.
+    source_selections = {}
+    for root, subtree in chezmoi_requested.items():
+        matched_source = None
+        matched_files = []
+        for source, (files, dirs) in inventories.items():
+            effective_subtree = subtree or (args.action == "status" and root in dirs)
+            matches = [f for f in files if f == root or (effective_subtree and under(f, root))]
+            if matches:
+                matched_source = source
+                matched_files = matches
+                break
+        if matched_source is None:
+            raise ValueError(f"no managed files for {root}; select a tool name or exact file")
+        source_selections.setdefault(matched_source, set()).update(matched_files)
+
     # Each group is a single chezmoi invocation with the same source, mode and
-    # recursion rules during preview and apply. Mixed files get a private diff.
+    # recursion rules during preview, status, and apply. Mixed files get a private diff.
     groups = {}
-    for source in (HOME_SOURCE, AGENT_SOURCE):
-        scoped = {root: subtree for root, subtree in requested.items() if agent_path(root) == (source == AGENT_SOURCE)}
-        if not scoped:
-            continue
-        cmd = [*base, "--source", str(source)]
-        query = [*cmd, "managed", "--format=json", "--path-style=all", EXCLUDE]
-        files = json.loads(run([*query, "--include=files,symlinks"], env))
-        dirs = json.loads(run([*query, "--include=dirs"], env))
-        selected = set()
-        for root, subtree in scoped.items():
-            if source == AGENT_SOURCE and not any(under(root, p) for tool in (*SETTINGS, "omp") for p in TOOLS[tool][0].split()) and root != PI_SHELL:
-                raise ValueError(f"{root} is outside the supported CLI configuration; use its owning workflow")
-            matches = [f for f in files if f == root or (subtree and under(f, root))]
-            if not matches:
-                raise ValueError(f"no managed files for {root}; select a tool name or exact file")
-            selected.update(matches)
+    private_targets = set()
+    for source, selected in source_selections.items():
+        files, dirs = inventories[source]
         for name in list(selected):
             baseline = any(under(name, root) for root in roots)
             for parent in Path(name).parents:
@@ -261,12 +379,14 @@ def deploy(args, scratch):
                 local = dest / parent
                 if local.is_symlink() or (local.exists() and not local.is_dir()):
                     raise ValueError(f"cannot traverse {p}; coordinate its owner first")
-                if not local.is_dir() or (baseline and Path(dirs[p]["sourceRelative"]).name.startswith("private_")):
+                if p in dirs and (not local.is_dir() or (baseline and Path(dirs[p]["sourceRelative"]).name.startswith("private_"))):
                     selected.add(p)
         for name in sorted(selected, key=lambda n: (n.count("/"), n)):
             target = dest / name
             entry = (dirs if name in dirs else files)[name]
             basename = Path(entry["sourceRelative"]).name
+            if basename.startswith(("private_", "modify_private_")):
+                private_targets.add(target)
             if name in files:
                 if target.is_symlink() and not basename.startswith("symlink_"):
                     raise ValueError(f"cannot replace symlink {name}; review its owner first")
@@ -279,45 +399,147 @@ def deploy(args, scratch):
             mixed = name if basename.startswith("modify_") else ""
             groups.setdefault((source, mode, mixed), []).append(str(target))
 
+    skills_target = None
+    skills_source = AGENT_SOURCE / "dot_agents/exact_skills"
+    if skills_requested:
+        if args.source == "home":
+            raise ValueError(f"{SKILLS_ROOT} belongs to agent-policy, not home")
+        skills_target = resolve_skills_target(dest)
+        if not skills_source.is_dir():
+            raise ValueError(f"Missing skill source: {skills_source}")
+
     for (source, mode, mixed), paths in groups.items():
         label = mode or "base"
         source_name = "home" if source == HOME_SOURCE else "agent-policy"
         for path in paths:
-            note(f"  {source_name} [{label}] {Path(path).relative_to(dest)}")
+            note(f"  {source_name} [{label}] {Path(path).relative_to(dest)}", quiet=quiet)
+    if skills_requested:
+        note(f"  agent-policy [exact-skills] {SKILLS_ROOT}", quiet=quiet)
+
     if args.action == "list":
-        return
-    for action in (("diff", "apply") if args.action == "apply" else ("diff",)):
+        return 0
+
+    if args.action == "status":
+        dirty = False
         for (source, mode, mixed), paths in groups.items():
             cmd = [*base, "--source", str(source)]
             child = {**env, MODE: mode}
-            data = run([*cmd, action, "--recursive=false", EXCLUDE, "--", *paths], child, mixed=bool(mixed))
-            if action == "diff" and mixed:
-                preview_mixed(Path(paths[0]), data, cmd, child)
-            elif data:
+            data = run([*cmd, "status", "--recursive=false", EXCLUDE, "--", *paths], child, mixed=bool(mixed))
+            if data:
+                dirty = True
                 sys.stdout.flush()
                 sys.stdout.buffer.write(data)
+        if skills_requested:
+            changes = skills_rsync_changes(skills_source, skills_target)
+            if changes:
+                dirty = True
+                for line in changes:
+                    print(line)
         sys.stdout.flush()
+        return 1 if dirty else 0
+
+    # Snapshot targets before preview so apply can detect concurrent writers.
+    snapshots = {}
+    if args.action == "apply":
+        for paths in groups.values():
+            for raw in paths:
+                p = Path(raw)
+                snapshots[p] = snapshot_target(p)
+
+    # Preview phase (always runs for diff and before apply).
+    for (source, mode, mixed), paths in groups.items():
+        cmd = [*base, "--source", str(source)]
+        child = {**env, MODE: mode}
+        data = run([*cmd, "diff", "--recursive=false", EXCLUDE, "--", *paths], child, mixed=bool(mixed))
+        if mixed:
+            preview_mixed(Path(paths[0]), data, cmd, child)
+        elif data:
+            sys.stdout.flush()
+            sys.stdout.buffer.write(data)
+    if skills_requested:
+        changes = skills_rsync_changes(skills_source, skills_target)
+        if changes and not quiet:
+            print(f"diff {SKILLS_ROOT}")
+            for line in changes:
+                print(f"  {line}")
+    sys.stdout.flush()
+
+    if args.action == "diff":
+        return 0
+
+    # Apply phase with pre-write consistency check, optional backup, and partial-failure reporting.
+    if backup_dir is not None:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_dir.chmod(0o700)
+    applied = []
+    group_items = list(groups.items())
+    for index, ((source, mode, mixed), paths) in enumerate(group_items):
+        for raw in paths:
+            p = Path(raw)
+            if snapshot_target(p) != snapshots[p]:
+                raise ValueError(f"destination changed since preview; re-run diff before applying: {p.relative_to(dest)}")
+        if backup_dir is not None:
+            for raw in paths:
+                p = Path(raw)
+                if not p.is_dir() or p.is_symlink():
+                    backup_target(dest, p, backup_dir, private=(p in private_targets))
+        cmd = [*base, "--source", str(source)]
+        child = {**env, MODE: mode}
+        try:
+            run([*cmd, "apply", "--recursive=false", EXCLUDE, "--", *paths], child, mixed=bool(mixed))
+        except (ValueError, OSError) as error:
+            if applied:
+                remaining = [Path(r).relative_to(dest).as_posix()
+                             for _, rest in group_items[index + 1:] for r in rest]
+                if skills_requested:
+                    remaining.append(SKILLS_ROOT)
+                failed = [Path(r).relative_to(dest).as_posix() for r in paths]
+                raise ValueError(
+                    f"{error}\nPartial apply state: applied={applied}, failed={failed}, not-run={remaining}"
+                ) from error
+            raise
+        applied.extend(Path(r).relative_to(dest).as_posix() for r in paths)
+
+    if skills_requested:
+        if backup_dir is not None and skills_target.exists():
+            backup_target(dest, skills_target, backup_dir)
+        skills_target.mkdir(parents=True, exist_ok=True)
+        if os.path.realpath(skills_target) != str(skills_target):
+            raise UnsafeTargetError(f"Refusing target that changed while preparing: {skills_target}")
+        result = subprocess.run(
+            ["rsync", "-a", "--delete", "--", f"{skills_source}/", f"{skills_target}/"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "rsync failed while rebuilding skills")
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, help="destination home (absolute)")
-    parser.add_argument("action", choices=("list", "diff", "apply"))
+    parser.add_argument("--backup-dir", type=Path, help="recovery backup directory outside the checkout (apply only)")
+    parser.add_argument("--source", choices=("home", "agent-policy"), help="restrict target lookup to one source")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress inventory and prerequisite notes on stderr")
+    parser.add_argument("action", choices=("list", "status", "diff", "apply"))
     parser.add_argument("selectors", nargs="*", metavar="TARGET")
     args = parser.parse_intermixed_args()
     if not args.selectors:
         if args.action != "list":
             parser.error("select at least one tool, exact managed file, or AGENT=MODE")
         for tool, (paths, _) in TOOLS.items():
-            print(f"{tool:<13} {paths}")
+            print(f"{tool:<15} {paths}")
         print("Execution modes: claude=host|sandbox, codex=host|sandbox, pi=host|sandbox")
-        return
+        return 0
     with tempfile.TemporaryDirectory(prefix="mac-dotfiles-deploy-") as temp:
-        deploy(args, Path(temp))
+        return deploy(args, Path(temp))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
+    except UnsafeTargetError as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(2)
     except (ValueError, OSError) as error:
         sys.exit(str(error))

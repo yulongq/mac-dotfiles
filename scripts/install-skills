@@ -1,7 +1,7 @@
 #!/bin/sh
+# Thin shim delegating exact skill registry rebuilds to scripts/deploy apply skills.
 set -eu
 repo=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
-source_dir="$repo/agent-policy/dot_agents/exact_skills"
 target=${1-"$HOME/.agents/skills"}
 
 [ -n "${HOME:-}" ] || {
@@ -38,18 +38,5 @@ if [ "$target_real" != "$expected" ]; then
   echo "Refusing target other than $HOME/.agents/skills: $target" >&2
   exit 2
 fi
-target="$expected"
-[ -d "$source_dir" ] || {
-  echo "Missing skill source: $source_dir" >&2
-  exit 2
-}
-mkdir -p "$target"
-target_real_after=$(resolve_path "$target") || {
-  echo "Cannot resolve target after creating it: $target" >&2
-  exit 2
-}
-if [ "$target_real_after" != "$expected" ]; then
-  echo "Refusing target that changed while preparing: $target" >&2
-  exit 2
-fi
-rsync -a --delete "$source_dir/" "$target/"
+
+exec "$repo/scripts/deploy" -q --dest "$home_real" apply skills
