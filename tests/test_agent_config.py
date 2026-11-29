@@ -135,6 +135,8 @@ enabled = true
         self.assertEqual(config["default_permissions"], ":danger-full-access")
         self.assertEqual(config["cli_auth_credentials_store"], "file")
         self.assertEqual(config["tui"]["copy_on_select"], "always")
+        self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["surface"], "#24283b")
+        self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["accent"], "#7aa2f7")
 
     def test_invalid_mode_leaves_settings_untouched(self):
         for relative, initial in ((".claude/settings.json", "{}"), (".codex/config.toml", "# empty\n")):
@@ -228,6 +230,8 @@ enabled = true
         self.assertNotIn("cli_auth_credentials_store", config)
         self.assertNotIn("mcp_oauth_credentials_store", config)
         self.assertEqual(config["tui"]["copy_on_select"], "always")
+        self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["surface"], "#24283b")
+        self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["accent"], "#7aa2f7")
         self.assertEqual(config["tui"]["status_line"], [
             "model-with-reasoning", "git-branch", "context-used", "context-window-size",
             "current-dir", "five-hour-limit", "thread-id",
@@ -396,6 +400,7 @@ host_authorization = "keep"
         for key, value in current.items():
             self.assertEqual(actual[key], value)
         self.assertEqual(actual["defaultTools"], ["+codemode"])
+        self.assertEqual(actual["theme"], "Tokyo Night Storm")
 
     def test_pi_execution_mode_preserves_host_settings(self):
         relative = ".pi/agent/settings.json"
@@ -415,6 +420,7 @@ host_authorization = "keep"
         actual = json.loads(target.read_text())
         self.assertNotIn("shellPath", actual)
         self.assertEqual(actual["defaultTools"], ["+codemode"])
+        self.assertEqual(actual["theme"], "Tokyo Night Storm")
 
     def test_pi_custom_shell_conflict_preserves_original(self):
         relative = ".pi/agent/settings.json"
@@ -434,6 +440,7 @@ host_authorization = "keep"
         run(*self.chezmoi, "apply", "--exclude=scripts,encrypted",
             str(self.destination / ".omp"), env=self.environment)
         config = self.read_yaml(self.apply(".omp/agent/config.yml"))
+        self.assertEqual(config["theme"], {"dark": "Tokyo Night Storm"})
         models = self.read_yaml(self.apply(".omp/agent/models.yml"))
         provider = models["providers"]["magpie"]
         self.assertEqual(provider["baseUrl"], "http://127.0.0.1:3425/v1")
@@ -461,7 +468,7 @@ host_authorization = "keep"
 
     def test_omp_host_settings_and_other_providers_survive(self):
         config = self.apply(".omp/agent/config.yml", """# Host preferences.
-theme: {dark: titanium}
+theme: {dark: titanium, light: day}
 modelRoles: {custom: local/private-model, default: old/model}
 task: {maxConcurrency: 3, agentModelOverrides: {custom: local/worker}}
 dev: {autoqaConsent: granted}
@@ -476,7 +483,7 @@ tier: {openai: priority}
     models: [{id: retired-model}]
 """)
         actual = self.read_yaml(config)
-        self.assertEqual(actual["theme"], {"dark": "titanium"})
+        self.assertEqual(actual["theme"], {"dark": "Tokyo Night Storm", "light": "day"})
         self.assertEqual(actual["modelRoles"]["custom"], "local/private-model")
         self.assertEqual(actual["task"]["maxConcurrency"], 3)
         self.assertEqual(actual["task"]["agentModelOverrides"]["custom"], "local/worker")

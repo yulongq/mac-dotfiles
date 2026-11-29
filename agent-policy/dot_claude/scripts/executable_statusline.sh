@@ -6,21 +6,21 @@ set -f
 
 input=$(cat)
 
-# ── Colors ──────────────────────────────────────────────
-cyan='\033[38;2;86;182;194m'
-sky='\033[38;2;200;210;235m'
-amber='\033[38;2;224;168;112m'
-red='\033[38;2;255;82;82m'
-coral='\033[38;2;255;127;100m'
-rose='\033[38;2;245;180;190m'
-ruby='\033[38;2;230;100;160m'
-claude='\033[38;2;215;119;87m' # CLI theme "claude" brand orange
+# ── Colors (Tokyo Night Storm) ──────────────────────────
+cyan='\033[38;2;125;207;255m'
+sky='\033[38;2;192;202;245m'
+amber='\033[38;2;224;175;104m'
+red='\033[38;2;219;75;75m'
+coral='\033[38;2;255;158;100m'
+rose='\033[38;2;247;118;142m'
+ruby='\033[38;2;255;0;124m'
+claude='\033[38;2;122;162;247m'
 dim='\033[2m'
-muted='\033[38;2;120;130;150m'
-faint='\033[38;2;60;65;75m'
-# Cache-marker slate violet: the only hue unused by data colors, so it stays
+muted='\033[38;2;115;122;162m'
+faint='\033[38;2;59;66;97m'
+# Cache-marker purple: the only hue unused by data colors, so it stays
 # recognizable as "from snapshot" next to the shifting pct ramp and sky time
-cache='\033[38;2;130;125;160m'
+cache='\033[38;2;157;124;216m'
 reset='\033[0m'
 
 sep=" ${dim}∙${reset} " # U+2219 bullet operator: lower profile than │, distinct from the effort circle glyphs

@@ -39,8 +39,10 @@ TOOLS = {
     "agy": (".gemini/AGENTS.md",
             "Antigravity (agy) and the shared .agents/skills registry"),
     "asdf": (".asdfrc .tool-versions", "asdf and the selected project plugins/toolchains"),
+    "bat": (".config/bat", "bat; run bat cache --build after applying custom themes"),
     "bin": (".local/bin/colortest .local/bin/copy .local/bin/sha256 .local/bin/update_jumpstart .local/bin/ygs",
             "Standalone local helper scripts; review each script's runtime prerequisites"),
+    "btop": (".config/btop", "btop"),
     "claude": (".claude/CLAUDE.md .claude/hooks .claude/scripts .claude/settings.json .claude/skills",
                "Claude Code, jq, Gitleaks, Herdr's agent-state hook and the shared .agents/skills registry"),
     "claude-account": (".claude.json",
@@ -51,6 +53,7 @@ TOOLS = {
                       "Codex Browser Use; sets approval_mode=never_ask and full_cdp_access_enabled=true"),
     "codex-desktop": (".codex/.codex-global-state.json",
                       "Codex Desktop interaction preferences; coordinate Desktop before applying"),
+    "eza": (".config/eza", "eza"),
     "ghostty": (".config/ghostty", "Ghostty and JetBrains Maple Mono installed for all users"),
     "git": (".gitconfig .githelpers .gitignore_global .gitmessage .local/bin/git-brst "
             ".local/bin/git-check-uncommitted .local/bin/git-cm .local/bin/git-publish "
@@ -62,10 +65,11 @@ TOOLS = {
     "lazygit": (".config/lazygit", "LazyGit and Git"),
     "markdownlint": (".config/markdownlint .local/bin/markdown-validate", "markdownlint-cli2"),
     "nvim": (".config/nvim", "asdf Neovim, plugin build tools and editor dependencies in docs/setup.md"),
-    "omp": (".omp/agent/AGENTS.md .omp/agent/config.yml .omp/agent/models.yml",
+    "omp": (".omp/agent/AGENTS.md .omp/agent/config.yml .omp/agent/models.yml .omp/agent/themes",
             "macOS Ruby for YAML previews, OMP and the configured Magpie gateway"),
     "pi": (".pi/agent/AGENTS.md .pi/agent/keybindings.json .pi/agent/extensions/session-id-footer.ts "
-           f".pi/agent/settings.json {PI_SHELL}", "Pi with FooterComponent support; host-owned provider and extensions"),
+           f".pi/agent/settings.json .pi/agent/themes {PI_SHELL}",
+           "Pi with FooterComponent support; host-owned provider and extensions"),
     "raycast": (".config/raycast", "Raycast with the script directory registered"),
     "rex": (".config/rex .local/bin/setup-rex", "Rex; run setup-rex separately for application preferences"),
     "ripgrep": (".ripgreprc .ignore", "ripgrep"),
@@ -75,7 +79,8 @@ TOOLS = {
              "tmux and the pinned TPM archive; TPM installs configured plugins separately"),
     "uv": (".config/uv", "uv"),
     "yamllint": (".config/yamllint .yamllint", "yamllint"),
-    "zsh": (".hushlogin .zprofile .zshrc .pathrc .config/zsh .config/zsh-abbr .config/starship.toml",
+    "yazi": (".config/yazi", "Yazi"),
+    "zsh": (".hushlogin .zprofile .zshrc .pathrc .config/zsh .config/zsh-abbr .config/eza .config/starship.toml",
             "Zsh, Homebrew, zsh-abbr, fzf, zoxide, Starship, eza, the pinned Zsh plugins, and host toolchains"),
 }
 MODE_PREREQS = {
@@ -91,7 +96,7 @@ FILE_PREREQS = {
     ".zshrc": "interactive Zsh with the zsh tool group's other files, plugins and runtime dependencies",
     ".config/kitty/kitty.conf": "kitty, JetBrains Maple Mono, enabled-layouts.conf and current-theme.conf",
     ".config/rex/init.lua": "Rex and .config/rex/actions/confirm_close.lua",
-    ".config/tmux/tmux.conf": "tmux, .config/tmux/themes/tokyonight_moon.tmux and the pinned TPM archive",
+    ".config/tmux/tmux.conf": "tmux, .config/tmux/themes/tokyonight_storm.tmux and the pinned TPM archive",
     ".local/bin/colortest": "Perl and a 256-color terminal",
     ".local/bin/copy": "Bash and macOS pbcopy",
     ".local/bin/sha256": "Bash and sha256sum",
@@ -188,6 +193,11 @@ def preview_mixed(path, data, command, env):
             if line[:1] in (b"+", b"-") and line[1:] in (
                 b'source "$HOME/.config/zsh/environment.zsh"', b'source "$HOME/.pathrc"'
             ):
+                print(line.decode())
+        return
+    if path.name == "btop.conf":
+        for line in data.splitlines():
+            if line[:1] in (b"+", b"-") and line[1:].lstrip().startswith(b"color_theme"):
                 print(line.decode())
         return
     current = settings_document(path, path.read_text()) if path.exists() else {}

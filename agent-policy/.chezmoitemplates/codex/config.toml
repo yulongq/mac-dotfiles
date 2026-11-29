@@ -37,19 +37,19 @@ usePointerCursors = true
 worktree-upstream-refresh-mode = "best-effort"
 
 [desktop.appearanceDarkChromeTheme]
-accent = "#339cff"
+accent = "#7aa2f7"
 accentSource = "custom"
 contrast = 60
-ink = "#ffffff"
+ink = "#c0caf5"
 opaqueWindows = false
-surface = "#181818"
+surface = "#24283b"
 
 [desktop.appearanceDarkChromeTheme.fonts]
 
 [desktop.appearanceDarkChromeTheme.semanticColors]
-diffAdded = "#40c977"
-diffRemoved = "#fa423e"
-skill = "#ad7bf9"
+diffAdded = "#9ece6a"
+diffRemoved = "#f7768e"
+skill = "#bb9af7"
 
 [feedback]
 enabled = false

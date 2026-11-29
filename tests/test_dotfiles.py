@@ -184,13 +184,19 @@ class DotfilesTests(unittest.TestCase):
     def test_render_and_reapply(self):
         expected = [
             ".zshrc", ".zprofile", ".pathrc", ".gitconfig", ".tool-versions",
-            ".config/ghostty/config.ghostty", ".config/kitty/kitty.conf",
+            ".config/bat/config", ".config/bat/themes/tokyonight_storm.tmTheme",
+            ".config/btop/btop.conf", ".config/btop/themes/tokyonight_storm.theme",
+            ".config/eza/theme.yml",
+            ".config/ghostty/config.ghostty", ".config/ghostty/themes/Tokyo Night Storm",
+            ".config/kitty/kitty.conf",
             ".config/nvim/init.lua", ".config/nvim/lazy-lock.json",
             ".config/tmux/tmux.conf", ".config/starship.toml",
+            ".config/yazi/theme.toml",
             ".config/raycast/scripts/copy-markdown-url-and-title.js",
             ".local/bin/git-check-uncommitted", ".local/bin/markdown-validate",
             ".local/bin/setup-rex", ".config/rex/init.lua",
             ".config/rex/actions/confirm_close.lua",
+            ".config/rex/themes/Tokyo Night Storm",
         ]
         for name in expected:
             self.assertTrue((self.destination / name).is_file(), name)
@@ -213,6 +219,10 @@ class DotfilesTests(unittest.TestCase):
         run("zsh", "-n", str(self.destination / ".local/bin/setup-rex"))
         for source in (self.destination / ".config/nvim").glob("*.json"):
             json.loads(source.read_text())
+        for relative in (".config/starship.toml", ".config/yazi/theme.toml"):
+            tomllib.loads((self.destination / relative).read_text())
+        for relative in (".config/eza/theme.yml", ".config/lazygit/config.yml"):
+            run("ruby", "-ryaml", "-e", "YAML.safe_load(File.read(ARGV.fetch(0)))", str(self.destination / relative))
         run("zsh", "-n", str(self.destination / ".config/zsh-abbr/abbreviations.zsh"))
         run("git", "config", "--file", str(self.destination / ".gitconfig"), "--get", "core.editor",
             env={"HOME": str(self.destination), "PATH": os.environ["PATH"],
@@ -234,15 +244,13 @@ with open(os.environ["REX_SETUP_TEST_CALLS"], "a") as log:
 failure = os.environ["REX_SETUP_TEST_FAILURE"]
 if tool == "rex" and "ls" in args:
     print(os.environ["REX_SETUP_TEST_CLIENTS"])
-elif tool == "curl":
-    pathlib.Path(args[args.index("--output") + 1]).write_text("test theme")
 elif tool == "shasum":
     sys.stdin.read()
     sys.exit(1 if failure == "checksum" else 0)
 elif tool == "rex" and "client.theme.import" in args and failure == "import":
     sys.exit(1)
 '''
-            for name in ("rex", "defaults", "curl", "shasum"):
+            for name in ("rex", "defaults", "shasum"):
                 executable = binary / name
                 executable.write_text(stub)
                 executable.chmod(0o755)
@@ -250,11 +258,13 @@ elif tool == "rex" and "client.theme.import" in args and failure == "import":
                       "principal": {"transport": "unix"}, "connection_state": "connected"}
             clients = [active, {**active, "client_id": "stale", "connection_state": "lost"},
                        {**active, "client_id": "remote", "principal": {"transport": "tcp"}}]
-            for failure in ("", "ambiguous", "checksum", "import"):
+            for failure in ("", "ambiguous", "missing", "checksum", "import"):
                 with self.subTest(failure=failure):
                     calls.write_text("")
+                    home = base / "empty-home" if failure == "missing" else self.destination
+                    home.mkdir(exist_ok=True)
                     environment = {
-                        "HOME": str(self.destination), "TMPDIR": str(temporary),
+                        "HOME": str(home), "TMPDIR": str(temporary),
                         "PATH": f"{binary}:/opt/homebrew/bin:/usr/bin:/bin",
                         "REX_SETUP_TEST_CALLS": str(calls), "REX_SETUP_TEST_FAILURE": failure,
                         "REX_SETUP_TEST_CLIENTS": json.dumps({
@@ -275,6 +285,7 @@ elif tool == "rex" and "client.theme.import" in args and failure == "import":
                         self.assertTrue(writes)
                         imported = next(call for call in invoked if "client.theme.import" in call)
                         self.assertEqual(imported[imported.index("-C") + 1], "active")
+                        self.assertIn(f"path={self.destination}/.config/rex/themes/Tokyo Night Storm", imported)
                         self.assertEqual(invoked[-1], ["rex", "--autostart=false", "config", "reload"])
                     self.assertEqual(list(temporary.iterdir()), [])
 
@@ -348,10 +359,47 @@ directory = "~/host-worktrees"
         expected["ui"]["sidebar"]["agents"]["rows"] = [
             ["state_icon", "workspace", "agent", "pane"], ["terminal_title_stripped"],
         ]
+        expected["theme"] = {
+            "name": "tokyo-night",
+            "auto_switch": False,
+            "custom": {
+                "accent": "#7aa2f7",
+                "active_row_bg": "#292e42",
+                "blue": "#7aa2f7",
+                "green": "#9ece6a",
+                "mauve": "#bb9af7",
+                "overlay0": "#565f89",
+                "overlay1": "#737aa2",
+                "panel_bg": "#24283b",
+                "peach": "#ff9e64",
+                "red": "#f7768e",
+                "selection_bg": "#2e3c64",
+                "sidebar_bg": "#1f2335",
+                "subtext0": "#a9b1d6",
+                "surface0": "#292e42",
+                "surface1": "#3b4261",
+                "surface_dim": "#1b1e2d",
+                "teal": "#73daca",
+                "text": "#c0caf5",
+                "yellow": "#e0af68",
+            },
+        }
         self.assertEqual(tomllib.loads(target.read_text()), expected)
         before = target.read_bytes()
         run(*self.chezmoi, "apply", str(target))
         self.assertEqual(target.read_bytes(), before)
+
+    def test_btop_modifier_preserves_host_settings(self):
+        target = self.destination / ".config/btop/btop.conf"
+        target.write_text('color_theme = "Default"\nupdate_ms = 1000\n')
+        run(*self.chezmoi, "apply", str(target))
+        self.assertEqual(target.read_text(), 'color_theme = "tokyonight_storm"\nupdate_ms = 1000\n')
+        before = target.read_bytes()
+        run(*self.chezmoi, "apply", str(target))
+        self.assertEqual(target.read_bytes(), before)
+        target.write_text('update_ms = 500\n')
+        run(*self.chezmoi, "apply", str(target))
+        self.assertEqual(target.read_text(), 'update_ms = 500\ncolor_theme = "tokyonight_storm"\n')
 
     def test_declared_shell_dependencies(self):
         brewfile = (ROOT / "packages/Brewfile").read_text()

@@ -1,3 +1,5 @@
+theme:
+  dark: Tokyo Night Storm
 modelRoles:
   default: magpie/codex/gpt-6.2-sol:high
   smol: magpie/codex/gpt-6.2-sol:low

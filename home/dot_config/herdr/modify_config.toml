@@ -5,6 +5,30 @@
 {{- $out := deepCopy $current -}}
 {{- $rows := list (list "state_icon" "workspace" "agent" "pane") (list "terminal_title_stripped") -}}
 {{- $out = setValueAtPath (list "ui" "sidebar" "agents" "rows") $rows $out -}}
+{{- $themeCustom := dict
+  "accent" "#7aa2f7"
+  "active_row_bg" "#292e42"
+  "blue" "#7aa2f7"
+  "green" "#9ece6a"
+  "mauve" "#bb9af7"
+  "overlay0" "#565f89"
+  "overlay1" "#737aa2"
+  "panel_bg" "#24283b"
+  "peach" "#ff9e64"
+  "red" "#f7768e"
+  "selection_bg" "#2e3c64"
+  "sidebar_bg" "#1f2335"
+  "subtext0" "#a9b1d6"
+  "surface0" "#292e42"
+  "surface1" "#3b4261"
+  "surface_dim" "#1b1e2d"
+  "teal" "#73daca"
+  "text" "#c0caf5"
+  "yellow" "#e0af68"
+-}}
+{{- $out = setValueAtPath (list "theme" "name") "tokyo-night" $out -}}
+{{- $out = setValueAtPath (list "theme" "auto_switch") false $out -}}
+{{- $out = setValueAtPath (list "theme" "custom") $themeCustom $out -}}
 {{- if deepEqual $current $out -}}
   {{- .chezmoi.stdin -}}
 {{- else -}}

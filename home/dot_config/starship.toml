@@ -1,5 +1,16 @@
 add_newline = true
 command_timeout = 3600
+palette = "tokyonight_storm"
+
+[palettes.tokyonight_storm]
+black = "#1d202f"
+red = "#f7768e"
+green = "#9ece6a"
+yellow = "#e0af68"
+blue = "#7aa2f7"
+purple = "#bb9af7"
+cyan = "#7dcfff"
+white = "#c0caf5"
 
 [git_commit]
 format = "[\\[$hash$tag\\]]($style)"

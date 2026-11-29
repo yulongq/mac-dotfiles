@@ -1,6 +1,7 @@
 {
   "defaultProjectTrust": "always",
   "defaultTools": ["+codemode"],
+  "theme": "Tokyo Night Storm",
   "compaction": {
     "reserveTokens": 50000
   }
