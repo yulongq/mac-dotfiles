@@ -62,6 +62,10 @@ After normal OMP requests through both models, check the corresponding entries i
 
 Start a fresh session to load the instructions. OMP deliberately omits context files named `AGENTS.md` from task subagents; model routing does not make those children inherit global or project instructions. Include the applicable constraints in each task's shared context and brief. Do not duplicate the full global policy into sticky `RULES.md` merely to bypass that runtime boundary.
 
+## Antigravity (AGY)
+
+Antigravity retains its current vendor installation and application-owned settings under `~/.gemini/config` and `~/.gemini/antigravity*`. The managed source at `agent-policy/dot_gemini/AGENTS.md.tmpl` renders `~/.gemini/AGENTS.md` as an independent AGY template that stays well below Antigravity's 24,000-byte per-file rule cap while including the shared `protected-inputs.md` and `execution-host.md` fragments and omitting Claude Code–specific harness rules. Antigravity discovers `~/.agents/skills` directly, so it needs no duplicate skill directory. Preview and apply with `scripts/deploy diff agy` and `scripts/deploy apply --backup-dir PATH agy`, reconcile with `scripts/deploy status agy`, and start a fresh Antigravity session to confirm the rendered instructions load without truncation.
+
 ## Shared skill ownership
 
 The directories containing `dot_agents/exact_skills/*/SKILL.md` are the complete managed skill registry; `dot_agents/exact_skills/scripts/` contains their shared validator. `~/.agents/skills` is an exact chezmoi target at the top level, and `scripts/install-skills` performs the complete recursive rebuild with `rsync -a --delete`. The script resolves `HOME` and the target through symlinks and `..`, and refuses anything that does not resolve exactly to `$HOME/.agents/skills`. A selected-target `chezmoi apply` can leave nested files that are not in source; use the script for the registry. Back up the target before the first rebuild; add a skill to source to retain it. Do not edit or commit in the live registry.

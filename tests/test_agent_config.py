@@ -30,6 +30,7 @@ class AgentConfigTests(unittest.TestCase):
             ".chezmoitemplates/omp/models.yml",
             "dot_claude/modify_private_settings.json",
             "dot_codex/modify_private_config.toml",
+            "dot_gemini/AGENTS.md.tmpl",
             "private_dot_pi/private_agent/modify_private_settings.json",
             "private_dot_pi/private_agent/private_AGENTS.md.tmpl",
             "private_dot_omp/private_agent/private_AGENTS.md.tmpl",
@@ -545,6 +546,33 @@ tier: {openai: priority}
         provider = self.read_yaml(models)["providers"]["magpie"]
         self.assertEqual(provider["headers"], {"User-Agent": "omp"})
         self.assertTrue(provider["models"])
+
+    def test_agy_instructions_stay_within_budget_and_exclude_claude_harness_rules(self):
+        target = self.apply(".gemini/AGENTS.md")
+        raw = target.read_bytes()
+        text = raw.decode("utf-8")
+        self.assertLess(len(raw), 24_000)
+        self.assertNotIn(str(Path.home()), text)
+        self.assertNotIn(str(ROOT), text)
+        for claude_only in (
+            "auto-mode classifier", "`LSP`", "WebFetch", "allowedDomains", "/add-dir", "auto-memory",
+        ):
+            self.assertNotIn(claude_only, text)
+        for required in (
+            "## Outcome and authority",
+            "## Protected Inputs",
+            "envchain",
+            "## Execution Host",
+            "~/Code/worktrees",
+            "~/Library",
+            "gpg-agent",
+            "Use Chinese for conversation.",
+        ):
+            self.assertIn(required, text)
+        self.apply(".gemini/AGENTS.md")
+        self.assertEqual(target.read_bytes(), raw)
+        self.assertEqual(run(*self.chezmoi, "status", "--exclude=encrypted", str(target),
+                             env=self.environment).stdout, "")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,8 @@ class UnsafeTargetError(ValueError):
 # Roots are expanded from chezmoi's managed inventory. The second column lists
 # runtime prerequisites; deployment never installs or starts those consumers.
 TOOLS = {
+    "agy": (".gemini/AGENTS.md",
+            "Antigravity (agy) and the shared .agents/skills registry"),
     "asdf": (".asdfrc .tool-versions", "asdf and the selected project plugins/toolchains"),
     "bin": (".local/bin/colortest .local/bin/copy .local/bin/sha256 .local/bin/update_jumpstart .local/bin/ygs",
             "Standalone local helper scripts; review each script's runtime prerequisites"),
