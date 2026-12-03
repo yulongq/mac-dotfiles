@@ -100,6 +100,12 @@ abbreviations:
       command: "xlaude"
       description: "Start xlaude assistant"
 
+  # Antigravity
+  antigravity:
+    a:
+      command: "agy --dangerously-skip-permissions"
+      description: "Start Antigravity with permission prompts skipped"
+
   # Kimi AI
   kimi:
     kmi:
