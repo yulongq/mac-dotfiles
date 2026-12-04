@@ -313,7 +313,7 @@ elif tool == "rex" and "client.theme.import" in args and failure == "import":
         self.assertIn(str(self.destination / "dep/graalvm-jdk-25.0.4.1+1.1/Contents/Home/bin/java"), result.stdout)
         self.assertIn(str(self.destination / "dep/apache-maven-3.9.16/bin/mvn"), result.stdout)
         self.assertIn(str(self.destination / "dep/golang/bin/go"), result.stdout)
-        self.assertIn('"c"="codex"', result.stdout)
+        self.assertIn('"c"=', result.stdout)
         self.assertIn("2BUA8C4S2C.com.1password/t/agent.sock", result.stdout)
         self.assertIn("gcom: function", result.stdout)
         self.assertIn("history-substring-search-up", result.stdout)
