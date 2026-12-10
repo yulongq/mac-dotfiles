@@ -17,3 +17,20 @@ Each case is bounded by `first_line` and `last_line`. Check the native records a
 The measurement output includes the transcript path for `sessidx show PATH:LINE --around 0`. Original records remain authoritative. The catalog's observations distinguish a user correction from a scope decision, a follow-up question, an interruption, and a reported blocker; none is inferred from the number of user messages.
 
 For a future instruction change, freeze the candidate bytes, runtime-visible catalog, and cases before execution, and follow the [behavioral evaluation protocol](../agent-policy/dot_agents/exact_skills/write-skill/references/evaluation.md). Historical observations select regressions; fresh, separately held-out cases establish acceptance. A static check of this catalog only checks its structure and evidence bounds.
+
+## Confined instruction trials
+
+To compare a baseline and candidate instruction document on `claude`, `codex`, or `pi`, run [the instruction evaluation launcher](../scripts/eval-instructions) from an unsandboxed terminal (macOS Seatbelt profiles cannot nest):
+
+```sh
+scripts/eval-instructions selftest --runtime claude --model MODEL
+scripts/eval-instructions run --runtime claude --model MODEL \
+  --instructions /path/to/ARM.md --prompt-file /path/to/prompt.txt \
+  --out /path/to/new-run-dir [--fixture /path/to/fixture]
+```
+
+Each trial runs under two Seatbelt profiles. The outer profile restricts the model CLI under `/Users`, `/Volumes`, `/private/tmp`, and `/private/var/folders` to its temporary trial root, its own executable, and declared read-only sign-in files (plus `~/.codex/installation_id` for Codex), while limiting outbound network access to TLS (`*:443`) and loopback. Its only shell capability is a local HTTP MCP `run` tool whose commands execute under an inner Seatbelt profile confined strictly to the trial workspace with no network, no Mach lookups, and no access to `$HOME`. Terminal multiplexer and parent Agent session variables are stripped, and both `NO_PROXY` and `no_proxy` keep loopback exclusions.
+
+Per-runtime launch flags, arm placement, and reply extraction live in [the runtime adapter table](../scripts/eval_runtimes.py). Claude Code and Codex receive the candidate arm one directory above `project/` so it stays outside the inner shell and loads ahead of a fixture's own instructions; Pi receives it in an isolated `--agent-dir` inside the trial root with read-only symlinks to any existing host `~/.pi/agent/auth.json` and `models.json`. Codex leaves `cli_auth_credentials_store` undeclared by default to respect host-owned credential storage and accepts repeatable `--codex-config KEY=VALUE` overrides when a host needs explicit provider or store settings.
+
+Upstream CLIs update independently of this repository and can break startup flags or silently truncate large instruction files, so run `selftest` for the target runtime before each evaluation batch rather than relying on CI. `selftest` verifies inner-shell confinement directly, then confirms the CLI loads a full-size padded arm alongside a fixture's `AGENTS.md` and executes a command through the MCP shell tool. `run` writes `stdout.jsonl`, `stderr.txt`, `transport.jsonl`, and `run.json` (including `instructions_sha256`, `cli_version`, and `workspace`) into a new `--out` directory and retains the workspace for grading; remove the workspace's parent directory afterwards. Evaluation cases, prompts, and run artifacts stay outside this repository.

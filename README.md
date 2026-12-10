@@ -42,7 +42,7 @@ Install the [validation prerequisites](docs/setup.md#install-tools), then run th
 scripts/validate
 ```
 
-`scripts/validate` (Tier 1) requires no network access and no third-party Agent CLIs on `PATH`. It renders into unique temporary homes with externals excluded, checks repeated application for drift, parses shell/config syntax, verifies PATH selection with synthetic runtimes and abbreviation loading with the installed zsh-abbr, asserts complete disjoint target coverage in `scripts/deploy`, runs the Claude Code hook/statusline scripts and Codex hook contracts, verifies Markdown links across the repository, exercises Agent modifier preservation/edge cases, and runs offline skill frontmatter, link, and script checks (`validate-skills.rb --scripts`).
+`scripts/validate` (Tier 1) requires no network access and no third-party Agent CLIs on `PATH`. It renders into unique temporary homes with externals excluded, checks repeated application for drift, parses shell/config syntax, verifies PATH selection with synthetic runtimes and abbreviation loading with the installed zsh-abbr, asserts complete disjoint target coverage in `scripts/deploy`, runs the Claude Code hook/statusline scripts and Codex hook contracts, verifies Seatbelt confinement, HTTP MCP transport, and runtime adapter contracts for `scripts/eval-instructions` with synthetic CLIs, verifies Markdown links across the repository, exercises Agent modifier preservation/edge cases, and runs offline skill frontmatter, link, and script checks (`validate-skills.rb --scripts`).
 
 Run the live host and network integration check after upgrading installed CLIs, editing skills, or updating pinned external archives:
 
@@ -54,7 +54,7 @@ scripts/validate-host
 
 Enable validation before pushes from this checkout with `git config --local core.hooksPath .githooks`. Inspect any existing local hook selection before replacing it. The hook runs `scripts/validate` from an isolated archive of each distinct commit targeted by the pushed refs and aborts the push if a check fails. Ref deletions and tags that do not target commits have no source snapshot to check.
 
-Historical Agent tasks and their measurement boundaries are recorded in the [workflow baseline](docs/agent-workflows.md). Its read-only collector measures existing session records without replaying actions or claiming instruction improvements.
+Historical Agent tasks and their measurement boundaries are recorded in the [workflow baseline](docs/agent-workflows.md). Its read-only collector (`scripts/measure-agent-workflows`) measures existing session records without replaying actions or claiming instruction improvements, while [confined instruction trials](docs/agent-workflows.md#confined-instruction-trials) (`scripts/eval-instructions`) run isolated A/B evaluations of candidate instructions under macOS Seatbelt.
 
 ## Repository workflows
 

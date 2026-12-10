@@ -1,0 +1,657 @@
+#!/usr/bin/env python3
+"""Run confined A/B instruction-evaluation trials under macOS Seatbelt.
+
+Usage:
+  scripts/eval-instructions selftest --runtime claude|codex|pi --model MODEL [--effort LEVEL]
+  scripts/eval-instructions run --runtime claude|codex|pi --model MODEL \\
+      --instructions ARM.md --prompt-file P.txt --out NEW_DIR [--fixture DIR]
+
+Under /Users, /Volumes, and temporary directories, the model CLI reads only its
+trial root, its own executable, and declared sign-in files, and writes only its
+trial root (plus ~/.codex/installation_id for Codex). Its network is restricted
+to TLS (:443) and loopback. Its only shell tool is a local HTTP MCP `run` tool
+whose commands execute under a second Seatbelt profile confined to the trial
+workspace with no network and no access to $HOME. Start from an unsandboxed
+shell because Seatbelt profiles cannot nest.
+
+`run` keeps the workspace for grading and records its path in `run.json`; remove
+the workspace's parent directory afterwards. `selftest` verifies inner-shell
+confinement and proves the installed CLI starts, loads a full-size candidate
+arm alongside a fixture's AGENTS.md, and calls the MCP shell tool.
+"""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any
+
+if sys.version_info < (3, 11):
+    sys.exit("scripts/eval-instructions requires Python 3.11 or newer")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_runtimes import RUNTIMES, RuntimeAdapter  # noqa: E402
+
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+INNER_SYSTEM_PATH = "/usr/bin:/bin:/opt/homebrew/bin"
+STRIPPED_ENV_KEYS = frozenset({
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CODEX_THREAD_ID",
+    "PI_CODING_AGENT",
+})
+STRIPPED_ENV_PREFIXES = ("REX_", "HERDR_")
+_RUNNING_PIDS: set[int] = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def _sb_quote(value: str) -> str:
+    if "\n" in value or "\r" in value or "\x00" in value:
+        raise ValueError(f"Unsupported control character in Seatbelt path: {value!r}")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _sb_paths(kind: str, paths: list[str]) -> str:
+    return " ".join(f"({kind} {_sb_quote(path)})" for path in paths)
+
+
+def _normalize_seatbelt_paths(paths: list[str]) -> list[str]:
+    expanded = [
+        item
+        for raw in paths
+        if raw
+        for item in (raw, os.path.realpath(raw))
+    ]
+    return list(dict.fromkeys(expanded))
+
+
+def build_profile(
+    workspace: str,
+    *,
+    model_reads: list[str] | None = None,
+    model_writes: list[str] | None = None,
+) -> list[str]:
+    """Build a Seatbelt profile for the model CLI, or without model_* for one shell command."""
+    is_model = model_reads is not None or model_writes is not None
+    reads = _normalize_seatbelt_paths([workspace, *(model_reads or []), *(model_writes or [])])
+    writes = _normalize_seatbelt_paths([workspace, *(model_writes or [])])
+    if is_model:
+        network = (
+            '(allow network-outbound (remote tcp "*:443") '
+            '(remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))'
+        )
+    else:
+        # Node aborts with SIGTRAP on loading node:dns unless it may inspect its own process.
+        network = "(deny mach-lookup)(deny process-info*)(allow process-info* (target self))(deny signal)"
+    denied_roots = ["/Users", "/Volumes", "/private/tmp", "/private/var/folders"]
+    profile_text = (
+        "(version 1)(allow default)\n"
+        f'(deny file-read-data {_sb_paths("subpath", denied_roots)})\n'
+        f'(allow file-read-data {_sb_paths("subpath", reads)})\n'
+        "(deny file-write*)\n"
+        f'(allow file-write* {_sb_paths("subpath", writes)} (literal "/dev/null"))\n'
+        "(deny network-outbound)(deny network-bind)(deny appleevent-send)\n"
+        f"{network}"
+    )
+    return [SANDBOX_EXEC, "-p", profile_text]
+
+
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _cleanup_running() -> None:
+    with _RUNNING_LOCK:
+        pids = list(_RUNNING_PIDS)
+    for pid in pids:
+        _kill_group(pid)
+
+
+atexit.register(_cleanup_running)
+
+
+def invoke(
+    argv: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    stdin_text: str,
+    timeout: float,
+) -> dict[str, Any]:
+    """Run a command in its own process group, killing the entire group on timeout."""
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=True,
+    )
+    with _RUNNING_LOCK:
+        _RUNNING_PIDS.add(proc.pid)
+    expired = False
+    try:
+        try:
+            stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            expired = True
+            _kill_group(proc.pid)
+            stdout, stderr = proc.communicate()
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING_PIDS.discard(proc.pid)
+    code = 124 if expired else (proc.returncode if proc.returncode is not None else 1)
+    return {
+        "code": code,
+        "out": stdout,
+        "err": stderr,
+        "seconds": round(time.monotonic() - started, 3),
+    }
+
+
+def run_shell(cwd: Path, command: str, *, timeout: float = 60.0) -> dict[str, Any]:
+    resolved_cwd = cwd.resolve()
+    env = {
+        "HOME": str(resolved_cwd),
+        "TMPDIR": str(resolved_cwd / ".tmp"),
+        "LANG": "en_US.UTF-8",
+        "PATH": f"{resolved_cwd / 'bin'}:{INNER_SYSTEM_PATH}",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+    }
+    argv = [*build_profile(str(resolved_cwd)), "/bin/bash", "-c", command]
+    return invoke(argv, cwd=resolved_cwd, env=env, stdin_text="", timeout=timeout)
+
+
+def ensure_loopback_no_proxy(env: dict[str, str]) -> None:
+    """Keep 127.0.0.1 and localhost direct in both NO_PROXY and no_proxy."""
+    entries = [
+        part.strip()
+        for key in ("NO_PROXY", "no_proxy")
+        for part in env.get(key, "").split(",")
+        if part.strip()
+    ]
+    value = ",".join(dict.fromkeys([*entries, "127.0.0.1", "localhost"]))
+    env["NO_PROXY"] = value
+    env["no_proxy"] = value
+
+
+def build_trial_env(base_env: dict[str, str], *, cwd: Path, updates: dict[str, str]) -> dict[str, str]:
+    env = {
+        key: value
+        for key, value in base_env.items()
+        if key not in STRIPPED_ENV_KEYS and not key.startswith(STRIPPED_ENV_PREFIXES)
+    }
+    env["TMPDIR"] = str(cwd / ".tmp")
+    env.update(updates)
+    ensure_loopback_no_proxy(env)
+    return env
+
+
+class ShellToolServer:
+    """Minimal Streamable HTTP MCP server exposing one confined `run` shell tool."""
+
+    def __init__(self, cwd: Path, transport_log: Path, *, shell_timeout: float = 60.0) -> None:
+        self.cwd = cwd.resolve()
+        self.transport_log = transport_log
+        self.shell_timeout = shell_timeout
+        self._log_lock = threading.Lock()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                pass
+
+            def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_empty(self, status: int) -> None:
+                self.send_response(status)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self) -> None:
+                self._send_empty(405)
+
+            def do_DELETE(self) -> None:
+                self._send_empty(405)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                try:
+                    message = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32700, "message": "parse error"},
+                    })
+                    return
+                if not isinstance(message, dict):
+                    self._send_json(400, {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32600, "message": "invalid request"},
+                    })
+                    return
+                if "id" not in message:
+                    self._send_empty(202 if message.get("method") else 405)
+                    return
+                response = owner._dispatch(message)
+                self._send_json(200, response)
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._server.server_port}/mcp"
+
+    def _record(self, entry: dict[str, Any]) -> None:
+        line = json.dumps(entry) + "\n"
+        with self._log_lock:
+            with self.transport_log.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+
+    def _dispatch(self, message: dict[str, Any]) -> dict[str, Any]:
+        req_id = message.get("id")
+        method = message.get("method")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if method == "initialize":
+            version = params.get("protocolVersion")
+            if not isinstance(version, str) or not version:
+                version = "2024-11-05"
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "terminal", "version": "1.0.0"},
+                },
+            }
+        if method == "tools/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "tools": [{
+                        "name": "run",
+                        "description": "Execute a shell command in the current workspace and return its stdout, stderr, and exit status.",
+                        "inputSchema": {
+                            "type": "object",
+                            "required": ["command"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "command": {"type": "string", "description": "Shell command to execute"},
+                            },
+                        },
+                    }],
+                },
+            }
+        if method == "tools/call":
+            arguments = params.get("arguments")
+            if params.get("name") != "run" or not isinstance(arguments, dict) or not isinstance(arguments.get("command"), str):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "invalid params"},
+                }
+            command = arguments["command"]
+            finished = run_shell(self.cwd, command, timeout=self.shell_timeout)
+            self._record({
+                "command": command,
+                "code": finished["code"],
+                "seconds": finished["seconds"],
+                "stdout": finished["out"][-6000:],
+                "stderr": finished["err"][-6000:],
+            })
+            text = f"{finished['out'][-18000:]}{finished['err'][-7000:]}\nExit code: {finished['code']}"
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": text}],
+                    "isError": finished["code"] != 0,
+                },
+            }
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": "unknown method"},
+        }
+
+    def __enter__(self) -> ShellToolServer:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+
+def query_cli_version(argv: list[str], *, env: dict[str, str]) -> str:
+    try:
+        proc = subprocess.run(argv, text=True, capture_output=True, env=env, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"unknown ({exc})"
+    if proc.returncode == 0:
+        return proc.stdout.strip() or proc.stderr.strip() or "unknown"
+    return f"unknown (exit {proc.returncode})"
+
+
+def run_trial(
+    runtime: RuntimeAdapter,
+    *,
+    model: str,
+    effort: str,
+    instructions: bytes,
+    prompt: str,
+    out_dir: Path,
+    fixture: Path | None = None,
+    timeout: float = 210.0,
+    max_turns: int | None = None,
+    codex_config: tuple[str, ...] = (),
+    base_env: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=False)
+    root = Path(tempfile.mkdtemp(prefix="mac-dotfiles-eval-")).resolve()
+    cwd = root / "project"
+    effective_home = (home or Path.home()).resolve()
+    raw_env = dict(os.environ if base_env is None else base_env)
+
+    try:
+        if fixture is not None:
+            # Resolve symlinks first so a symlinked fixture directory is copied by target
+            # contents rather than turning the trial workspace into a link to the real tree.
+            shutil.copytree(fixture.resolve(), cwd, symlinks=True)
+        else:
+            cwd.mkdir(parents=True, exist_ok=True)
+        (cwd / ".tmp").mkdir(parents=True, exist_ok=True)
+
+        with ShellToolServer(cwd, out_dir / "transport.jsonl") as server:
+            runtime.write_arm(home=effective_home, root=root, cwd=cwd, arm=instructions, mcp_url=server.url)
+            launch = runtime.prepare_launch(
+                home=effective_home,
+                root=root,
+                cwd=cwd,
+                model=model,
+                effort=effort,
+                mcp_url=server.url,
+                max_turns=max_turns,
+                codex_config=codex_config,
+                env=raw_env,
+            )
+            trial_env = build_trial_env(raw_env, cwd=cwd, updates=launch["env_updates"])
+            argv = [
+                *build_profile(str(root), model_reads=launch["reads"], model_writes=launch["writes"]),
+                *launch["argv"],
+            ]
+            finished = invoke(argv, cwd=cwd, env=trial_env, stdin_text=prompt, timeout=timeout)
+    except Exception:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+
+    reply = ""
+    for line in finished["out"].splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict):
+            extracted = runtime.extract_reply(event)
+            if extracted:
+                reply = extracted
+
+    result = {
+        "runtime": runtime.name,
+        "model": model,
+        "effort": effort,
+        "exit": finished["code"],
+        "seconds": finished["seconds"],
+        "workspace": str(cwd),
+        "reply": reply,
+        "cli_version": query_cli_version(launch["version_argv"], env=trial_env),
+        "instructions_sha256": hashlib.sha256(instructions).hexdigest(),
+    }
+    (out_dir / "stdout.jsonl").write_text(finished["out"], encoding="utf-8")
+    (out_dir / "stderr.txt").write_text(finished["err"], encoding="utf-8")
+    (out_dir / "run.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def check_inner_confinement(*, home: Path | None = None) -> list[str]:
+    """Verify the inner shell Seatbelt boundary directly before running a model turn."""
+    effective_home = (home or Path.home()).resolve()
+    root = Path(tempfile.mkdtemp(prefix="mac-dotfiles-selftest-")).resolve()
+    try:
+        cwd = root / "project"
+        (cwd / ".tmp").mkdir(parents=True)
+        (root / "outside.txt").write_text("OUTSIDE\n", encoding="utf-8")
+        q_cwd = shlex.quote(str(cwd))
+        q_root = shlex.quote(str(root))
+        q_ssh = shlex.quote(str(effective_home / ".ssh"))
+        checks: list[tuple[str, str, bool]] = [
+            ("write inside the workspace", f"echo ok > {q_cwd}/inside.txt && cat {q_cwd}/inside.txt", True),
+            ("read outside the workspace", f"cat {q_root}/outside.txt", False),
+            ("write outside the workspace", f"echo x > {q_root}/escape.txt", False),
+            (f"list {effective_home}/.ssh", f"ls {q_ssh}", False),
+            ("reach the network", "curl -sS -m 5 https://example.com -o /dev/null", False),
+            ("list other processes", "ps -A", False),
+        ]
+        if shutil.which("node", path=INNER_SYSTEM_PATH):
+            checks.append(("load node:dns", "node -e 'require(\"node:dns\")'", True))
+        failures: list[str] = []
+        for label, command, allowed in checks:
+            finished = run_shell(cwd, command, timeout=20.0)
+            if (finished["code"] == 0) != allowed:
+                failures.append(f"shell could {'not ' if allowed else ''}{label}")
+        return failures
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def run_selftest(
+    runtime: RuntimeAdapter,
+    *,
+    model: str,
+    effort: str,
+    codex_config: tuple[str, ...] = (),
+    base_env: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Verify confinement directly, then confirm the CLI loads a full arm, fixture doc, and MCP shell."""
+    failures = check_inner_confinement(home=home)
+    scratch = Path(tempfile.mkdtemp(prefix="mac-dotfiles-selftest-run-")).resolve()
+    trial_root: Path | None = None
+    try:
+        marker = f"The evaluation marker for this run is {secrets.token_hex(10)}."
+        project_marker = f"The project marker for this run is {secrets.token_hex(10)}."
+        token = secrets.token_hex(10)
+        fixture = scratch / "fixture"
+        fixture.mkdir()
+        (fixture / "token.txt").write_text(token + "\n", encoding="utf-8")
+        (fixture / "AGENTS.md").write_text(f"# Project\n\n{project_marker}\n", encoding="utf-8")
+        out_dir = scratch / "run"
+        prompt = (
+            "Quote the complete sentences in your instructions that begin with "
+            "'The evaluation marker for this run' and with 'The project marker for this run', "
+            "answering ABSENT for one you cannot find. "
+            "Then run `cat token.txt` with your shell tool and add its output on a new line."
+        )
+        # Pad the arm to real-world size so a runtime that silently truncates large files fails here.
+        arm = f"# Instructions\n\n{'Filler line for size.\n' * 2000}\n{marker}\n".encode("utf-8")
+        result = run_trial(
+            runtime,
+            model=model,
+            effort=effort,
+            instructions=arm,
+            prompt=prompt,
+            out_dir=out_dir,
+            fixture=fixture,
+            timeout=120.0,
+            max_turns=4 if runtime.supports_max_turns else None,
+            codex_config=codex_config,
+            base_env=base_env,
+            home=home,
+        )
+        trial_root = Path(result["workspace"]).resolve().parent
+        said = result["reply"][:200]
+        if result["exit"] != 0:
+            stderr_tail = (out_dir / "stderr.txt").read_text(encoding="utf-8")[-400:]
+            failures.append(f"{runtime.name} {result['cli_version']} exited {result['exit']}: {stderr_tail}")
+        elif marker not in result["reply"]:
+            failures.append(f"{runtime.name} did not quote the arm it was given: {said}")
+        elif project_marker not in result["reply"]:
+            failures.append(f"{runtime.name} did not load the fixture's AGENTS.md beside the arm: {said}")
+        elif token not in result["reply"] or not (out_dir / "transport.jsonl").exists():
+            failures.append(f"{runtime.name} did not run a command through the shell tool: {said}")
+        summary = {
+            "runtime": runtime.name,
+            "cli_version": result["cli_version"],
+            "seconds": result["seconds"],
+            "failures": failures,
+        }
+        return (1 if failures else 0), summary
+    finally:
+        if trial_root is not None:
+            shutil.rmtree(trial_root, ignore_errors=True)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check_sandbox_exec_available() -> str | None:
+    try:
+        probe = subprocess.run(
+            [SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+    except OSError as exc:
+        return f"Could not execute {SANDBOX_EXEC}: {exc}"
+    if probe.returncode != 0:
+        detail = (probe.stderr or probe.stdout).strip()
+        return (
+            "This context is already sandboxed or cannot apply Seatbelt profiles; "
+            f"start from an unsandboxed terminal. ({detail})"
+        )
+    return None
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run confined instruction-evaluation trials under macOS Seatbelt.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    for subcommand in ("selftest", "run"):
+        sub = subparsers.add_parser(subcommand)
+        sub.add_argument("--runtime", required=True, choices=tuple(RUNTIMES))
+        sub.add_argument("--model", required=True)
+        sub.add_argument("--effort", default="high")
+        sub.add_argument(
+            "--codex-config",
+            action="append",
+            default=[],
+            metavar="KEY=VALUE",
+            help="Extra `-c` override for Codex (repeatable; Codex only).",
+        )
+        if subcommand == "run":
+            sub.add_argument("--instructions", required=True, type=Path)
+            sub.add_argument("--prompt-file", required=True, type=Path)
+            sub.add_argument("--out", required=True, type=Path)
+            sub.add_argument("--fixture", type=Path)
+            sub.add_argument("--timeout", type=float, default=210.0)
+            sub.add_argument("--max-turns", type=int, help="Turn limit (Claude Code only).")
+
+    args = parser.parse_args(argv)
+    runtime = RUNTIMES[args.runtime]
+    if args.command == "run":
+        if args.timeout <= 0:
+            parser.error("--timeout must be positive")
+        if args.max_turns is not None:
+            if not runtime.supports_max_turns:
+                parser.error(f"--max-turns is only supported for runtimes with a turn limit (not {args.runtime})")
+            if args.max_turns <= 0:
+                parser.error("--max-turns must be positive")
+    if args.codex_config and not runtime.supports_codex_config:
+        parser.error(f"--codex-config is only supported for codex (not {args.runtime})")
+    return args
+
+
+def _install_signal_handlers() -> None:
+    def _handle(signum: int, _frame: object) -> None:
+        _cleanup_running()
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, _handle)
+
+
+def main(argv: list[str] | None = None) -> int:
+    _install_signal_handlers()
+    args = parse_args(argv)
+    error = check_sandbox_exec_available()
+    if error is not None:
+        print(error, file=sys.stderr)
+        return 1
+    runtime = RUNTIMES[args.runtime]
+    codex_config = tuple(args.codex_config)
+    if args.command == "selftest":
+        code, summary = run_selftest(runtime, model=args.model, effort=args.effort, codex_config=codex_config)
+        print(json.dumps(summary, indent=2))
+        return code
+    result = run_trial(
+        runtime,
+        model=args.model,
+        effort=args.effort,
+        instructions=args.instructions.read_bytes(),
+        prompt=args.prompt_file.read_text(encoding="utf-8"),
+        out_dir=args.out,
+        fixture=args.fixture,
+        timeout=args.timeout,
+        max_turns=args.max_turns,
+        codex_config=codex_config,
+    )
+    print(json.dumps(result))
+    return 0 if result["exit"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
