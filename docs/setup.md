@@ -27,11 +27,11 @@ The inventory and prerequisite notes go to standard error. File diffs go to stan
 
 ## Set up Rex
 
-Install and open Rex through its vendor installer, then install JetBrains Maple Mono through Font Book as described above. Apply `~/.config/rex` and `~/.local/bin/setup-rex` from this checkout using the scoped lifecycle procedure. The Lua configuration binds Command-N to a session, Command-Shift-N to an app window, Command-Z to terminal undo, and Command-W to confirmation when a program is still running.
+Install and open Rex through its vendor installer, then install JetBrains Maple Mono through Font Book as described above. Apply `~/.config/rex`, `~/.local/bin/setup-rex`, and `~/.local/bin/open` from this checkout using the scoped lifecycle procedure. The Lua configuration binds Command-Z to terminal undo, Command-W and Option-Command-W to undoable confirmation when programs are still running, and Shift-Command-R to quote the current selection into an agent prompt.
 
-Enable Remote Control in Rex Settings under Rex Server, keep exactly one local Rex app connected, and run `setup-rex` in a fresh shell. It verifies and imports the managed Tokyo Night Storm theme, checks Lua configuration, writes the selected appearance and terminal preferences, and reloads Lua. It selects JetBrains Maple Mono at 14 pt. Reopen the Rex app when convenient to load launch-time preferences, leaving Rex Server running so its sessions survive. The command does not install Rex, rexume, or Agent integrations; shared skills remain under this repository's Agent configuration workflow.
+Enable Remote Control in Rex Settings under Rex Server, keep exactly one local Rex app connected, and run `setup-rex` in a fresh shell. It verifies and imports the managed Tokyo Night Storm theme, checks Lua configuration, writes the selected Rex 1.0 appearance and terminal preferences without overwriting host app icon choices, reloads Lua while surfacing any configuration diagnostics, and checks Rex agent hook drift. It selects JetBrains Maple Mono at 14 pt. Reopen the Rex app when convenient to load launch-time preferences, leaving Rex Server running so its sessions survive. The command does not install Rex, rexume, or Agent integrations; shared skills remain under this repository's Agent configuration workflow.
 
-Run `rex config check` and `rex keymap` to check Lua loading and the running server's bindings. Verify font rendering, theme colors, and the close confirmation in Rex after reopening the app.
+Run `rex config check` and `rex keymap` to check Lua loading and the running server's bindings. Verify font rendering, theme colors, close confirmations, and selection quoting in Rex after reopening the app.
 
 ## Verify the environment
 

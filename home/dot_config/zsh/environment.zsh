@@ -31,5 +31,8 @@ export all_proxy=socks5://127.0.0.1:6153
 export NO_PROXY="localhost,127.0.0.1,::1"
 export no_proxy="$NO_PROXY"
 
+# Rex renders OSC 8 links, while Claude Code's terminal allowlist omits it.
+[[ "${TERM_PROGRAM:-}" == rex ]] && export FORCE_HYPERLINK=${FORCE_HYPERLINK-1}
+
 # OrbStack contributes completion paths before the interactive shell runs compinit.
 [[ ! -r "$HOME/.orbstack/shell/init.zsh" ]] || source "$HOME/.orbstack/shell/init.zsh"

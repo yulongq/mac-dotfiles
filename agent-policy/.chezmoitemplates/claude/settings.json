@@ -59,6 +59,7 @@
       "Edit",
       "LSP",
       "mcp__chrome-devtools__*",
+      "mcp__superlogical__*",
       "Read",
       "Skill",
       "ToolSearch",
@@ -74,6 +75,8 @@
       "Bash(*auth.json*)",
       "Bash(*gh auth token*)",
       "Bash(*private-keys-v1.d*)",
+      "Bash(rex kill *block*)",
+      "Bash(rex session kill *block*)",
       "DesignSync",
       "Edit(~/.claude/.credentials.json*)",
       "Edit(~/.codex/.credentials.json*)",
@@ -170,7 +173,8 @@
       ],
       "allowUnixSockets": [
         "/private/tmp/claude-{{ .chezmoi.uid }}",
-        "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+        "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock",
+        "~/Library/Application Support/rex/server.sock"
       ]
     }
   },
@@ -230,6 +234,37 @@
             "type": "command",
             "command": "bash '{{ .chezmoi.homeDir }}/.claude/hooks/herdr-agent-state.sh' session",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "tldraw-offline",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node '{{ .chezmoi.homeDir }}/skills/tldraw-offline/inject-server-context.mjs' SubagentStart"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal prompt-submit --agent claude 2>/dev/null || true'",
+            "timeout": 5
           }
         ]
       }

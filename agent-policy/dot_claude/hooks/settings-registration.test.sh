@@ -55,6 +55,11 @@ section() {
 # Mirror the installer's exact command, home-dir span blanked as above, so
 # `herdr integration install claude` finds this entry instead of adding a second.
 HERDR_HOOK="bash 'BLANKED/.claude/hooks/herdr-agent-state.sh' session"
+# Mirror `rex skill setup`'s exact commands so Rex recognizes them in place.
+REX_SESSION_HOOK="/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'"
+REX_PROMPT_HOOK="/bin/sh -c 'rex __internal prompt-submit --agent claude 2>/dev/null || true'"
+# Vendor-owned tldraw-offline subagent context hook, home-dir span blanked as above.
+TLDRAW_HOOK="node 'BLANKED/skills/tldraw-offline/inject-server-context.mjs' SubagentStart"
 
 section "registered end state"
 expect_registration PreToolUse "Edit|Write" "~/.claude/hooks/pre-edit-warn-chezmoi.sh"
@@ -62,6 +67,9 @@ expect_registration PostToolUse "Bash" "~/.claude/hooks/post-bash-scan-secrets.s
 expect_registration PostToolUseFailure "Bash" "~/.claude/hooks/post-bash-scan-secrets.sh"
 expect_registration PreCompact "" "~/.claude/hooks/pre-compact-instructions.sh"
 expect_registration SessionStart "^(startup|resume|clear|compact|fork)$" "$HERDR_HOOK"
+expect_registration SessionStart "" "$REX_SESSION_HOOK"
+expect_registration SubagentStart "tldraw-offline" "$TLDRAW_HOOK"
+expect_registration UserPromptSubmit "" "$REX_PROMPT_HOOK"
 check "event/matcher/command tuples are unique" "$(jq '
   [to_entries[] | .key as $event | .value[] | (.matcher // "") as $matcher
    | .hooks[] | [$event, $matcher, .command]]
@@ -72,8 +80,8 @@ check "PreToolUse only registers the managed-file warning" "$(jq '
 
 section "registered command -> source script"
 while IFS= read -r cmd; do
-  # herdr owns the hook script it registers, so no executable_ source deploys it.
-  [ "$cmd" = "$HERDR_HOOK" ] && continue
+  # Herdr, Rex, and tldraw-offline own the hook commands they register, so no executable_ source deploys them.
+  [ "$cmd" = "$HERDR_HOOK" ] || [ "$cmd" = "$REX_SESSION_HOOK" ] || [ "$cmd" = "$REX_PROMPT_HOOK" ] || [ "$cmd" = "$TLDRAW_HOOK" ] && continue
   base="${cmd##*/}"
   # Only an executable_ source deploys as an executable hook; a plain source
   # deploys 0644 and a *.test.* name is chezmoi-ignored, so both would register

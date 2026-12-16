@@ -20,6 +20,7 @@ path=(
   "$HOME/.bin"
   $path
   "$HOME/.lmstudio/bin"
+  "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
 )
 fpath=("${ASDF_DATA_DIR:-$HOME/.asdf}/completions" "$HOME/.grok/completions/zsh" "$HOME/.docker/completions" $fpath)
 export PATH

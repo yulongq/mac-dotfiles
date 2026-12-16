@@ -194,8 +194,9 @@ class DotfilesTests(unittest.TestCase):
             ".config/yazi/theme.toml",
             ".config/raycast/scripts/copy-markdown-url-and-title.js",
             ".local/bin/git-check-uncommitted", ".local/bin/markdown-validate",
-            ".local/bin/setup-rex", ".config/rex/init.lua",
+            ".local/bin/open", ".local/bin/setup-rex", ".config/rex/init.lua",
             ".config/rex/actions/confirm_close.lua",
+            ".config/rex/actions/quote_selection.lua",
             ".config/rex/themes/Tokyo Night Storm",
         ]
         for name in expected:
@@ -216,6 +217,7 @@ class DotfilesTests(unittest.TestCase):
         run("zsh", "-n", str(self.destination / ".zshrc"))
         run("zsh", "-n", str(self.destination / ".zprofile"))
         run("zsh", "-n", str(self.destination / ".pathrc"))
+        run("zsh", "-n", str(self.destination / ".local/bin/open"))
         run("zsh", "-n", str(self.destination / ".local/bin/setup-rex"))
         for source in (self.destination / ".config/nvim").glob("*.json"):
             json.loads(source.read_text())
@@ -249,6 +251,13 @@ elif tool == "shasum":
     sys.exit(1 if failure == "checksum" else 0)
 elif tool == "rex" and "client.theme.import" in args and failure == "import":
     sys.exit(1)
+elif tool == "rex" and "reload" in args:
+    print(json.dumps({"diagnostics": [{"severity": "warning", "source": "init.lua", "message": "fixture warning"}]}))
+elif tool == "rex" and "skill" in args:
+    print(json.dumps({"harnesses": [{"id": "claude", "detected": True, "items": [
+        {"kind": "hook", "path": "~/.claude/settings.json", "state": "outdated"},
+        {"kind": "hook", "path": "~/.pi/agent/settings.json", "state": "unsupported"},
+    ]}]}))
 '''
             for name in ("rex", "defaults", "shasum"):
                 executable = binary / name
@@ -286,8 +295,39 @@ elif tool == "rex" and "client.theme.import" in args and failure == "import":
                         imported = next(call for call in invoked if "client.theme.import" in call)
                         self.assertEqual(imported[imported.index("-C") + 1], "active")
                         self.assertIn(f"path={self.destination}/.config/rex/themes/Tokyo Night Storm", imported)
-                        self.assertEqual(invoked[-1], ["rex", "--autostart=false", "config", "reload"])
+                        keys = [call[3] for call in writes if len(call) > 3]
+                        self.assertIn("Workspace.paneHeaderVisibility", keys)
+                        self.assertIn("Shortcuts.newSessionSwapPrompt", keys)
+                        self.assertIn("Shortcuts.tabMoveArrowsPrompt", keys)
+                        for retired in ("Workspace.appIcon", "Workspace.showsPaneHeaders",
+                                        "Workspace.inactivePaneFadeMode",
+                                        "Workspace.usesStandardInactiveWindowPaneStyles"):
+                            self.assertNotIn(retired, keys)
+                        self.assertEqual(invoked[-2], ["rex", "--autostart=false", "config", "reload", "--json"])
+                        self.assertEqual(invoked[-1], ["rex", "--autostart=false", "skill", "status", "--json"])
+                        self.assertIn("warning: warning: init.lua: fixture warning", result.stderr)
+                        self.assertIn("warning: Rex reports the claude hook in ~/.claude/settings.json as outdated", result.stderr)
+                        self.assertNotIn("unsupported", result.stderr)
                     self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_rex_shell_environment_and_path(self):
+        result = run(
+            "/bin/zsh", "-fc",
+            'source "$1"; source "$2"; print -r -- "$FORCE_HYPERLINK"; print -rl -- $path',
+            "_", str(self.destination / ".config/zsh/environment.zsh"),
+            str(self.destination / ".pathrc"),
+            env={
+                "HOME": str(self.destination),
+                "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+                "TERM_PROGRAM": "rex",
+            },
+        )
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "1")
+        self.assertIn(
+            str(self.destination / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"),
+            lines[1:],
+        )
 
     def test_shell_contract_with_pinned_plugins(self):
         for name in ("node", "npm", "nvim"):

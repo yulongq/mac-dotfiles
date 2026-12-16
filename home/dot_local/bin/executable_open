@@ -1,0 +1,6 @@
+#!/bin/zsh -f
+# GUI apps launched from a terminal pane inherit its multiplexer variables and
+# pass them to later terminals and agents, misreporting their hooks to that pane.
+unset -m 'HERDR_*' 'REX_*' 'CMUX_*' 'ORCA_*' 'OTTY_*'
+unset TERM_PROGRAM TERM_PROGRAM_VERSION
+exec /usr/bin/open "$@"

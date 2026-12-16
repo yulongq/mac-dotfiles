@@ -132,20 +132,6 @@ revisit_when = "When a native SSO launch fails, inspect the installed opener's r
 
 [[pending]]
 source = "liby"
-revision = "da12183f517715138afff226b3170891f52e0e77"
-change = "Adapt the Rex close confirmation's alert lifecycle"
-reason = "Only the independent remote-server routing fix was selected. Loss-of-focus cancellation, event-loop dismissal, and alert placement change GUI behavior that has not been verified on this host."
-revisit_when = "When selecting the alert changes, use task-owned panes to verify Close, Cancel, Escape, focus loss, timeout, repeated requests, failure alerts, and focus preservation on the installed app."
-
-[[pending]]
-source = "liby"
-revision = "aaf58d46974be840ec49480eef0452816f2a07a4"
-change = "Migrate the Rex pane header preference"
-reason = "Source still selects Workspace.showsPaneHeaders. The installed app's use of Workspace.paneHeaderVisibility and precedence over the old boolean were not checked."
-revisit_when = "When the installed app supports the new preference, preserve Always show, verify the rendered pane headers, and reconcile the selected old destination field."
-
-[[pending]]
-source = "liby"
 revision = "76c5efbe9cde56df76f2e38b1bba0d5f48edf7e4"
 change = "Stop restoring migrated Codex Desktop state"
 reason = "Source retains Desktop atoms removed upstream after account-state migration. The current consumer's migration behavior was not verified, and source removal alone does not retire fields preserved by the modifier."
