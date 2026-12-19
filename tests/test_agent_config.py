@@ -227,6 +227,8 @@ enabled = true
         config = tomllib.loads(codex.read_text())
         self.assertNotIn("model", config)
         self.assertNotIn("model_context_window", config)
+        self.assertNotIn("model_reasoning_effort", config)
+        self.assertNotIn("service_tier", config)
         self.assertNotIn("cli_auth_credentials_store", config)
         self.assertNotIn("mcp_oauth_credentials_store", config)
         self.assertEqual(config["tui"]["copy_on_select"], "always")
@@ -357,8 +359,11 @@ enabled = true
 model_provider = "host-provider"
 model_reasoning_effort = "high"
 model_context_window = 400000
+service_tier = "default"
 cli_auth_credentials_store = "file"
 mcp_oauth_credentials_store = "file"
+[features]
+async_compaction = true
 [model_providers.host-provider]
 base_url = "https://route.example.invalid"
 [mcp_servers.node_repl]
@@ -376,10 +381,13 @@ host_authorization = "keep"
         actual = tomllib.loads(self.apply(".codex/config.toml", current).read_text())
         original = tomllib.loads(current)
         for key in (
-            "model", "model_provider", "model_reasoning_effort", "model_context_window",
+            "model", "model_provider", "model_reasoning_effort", "model_context_window", "service_tier",
             "cli_auth_credentials_store", "mcp_oauth_credentials_store", "model_providers",
         ):
             self.assertEqual(actual[key], original[key])
+        self.assertEqual(actual["features"]["async_compaction"], {
+            "enabled": True, "model_async_compact_threshold_percent": 80,
+        })
         node = actual["mcp_servers"]["node_repl"]
         self.assertNotIn("url", node)
         self.assertEqual(node["env"], original["mcp_servers"]["node_repl"]["env"])

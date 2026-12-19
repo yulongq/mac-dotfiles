@@ -55,8 +55,8 @@ skill = "#bb9af7"
 enabled = false
 
 [features]
-# Summarizes in the background before the context limit and swaps the summary in at the next turn boundary, so compaction no longer blocks a turn but happens earlier and can bill discarded attempts.
-async_compaction = true
+# Delay summarization to keep more original history. Discarded summaries still count toward usage.
+async_compaction = { enabled = true, model_async_compact_threshold_percent = 80 }
 # A shared app-server daemon runs hooks and tool commands with the environment of the terminal that started it, which sends Herdr session reports and HERDR_* to the wrong pane. Remove once Codex gives them the attached client's environment: https://github.com/openai/codex/issues/48500
 daemon_auto_start = false
 memories = true
