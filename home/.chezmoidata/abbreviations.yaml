@@ -108,6 +108,9 @@ abbreviations:
     a1:
       command: "agy --model gemini-4-neon --effort high --dangerously-skip-permissions"
       description: "Start Antigravity with Gemini 4 Neon at high reasoning and permission prompts skipped"
+    ao:
+      command: 'agy --model gemini-pro-orchestrator-neon --settings ''{"orchestrator":{"planner":"gemini-4-neon-high","executor":"gemini-helium-high"}}'' --dangerously-skip-permissions'
+      description: "Start Antigravity with Gemini Pro Orchestrator Neon, Gemini 4 Neon high planner, Gemini Helium high executor, and permission prompts skipped"
 
   # Kimi AI
   kimi:
