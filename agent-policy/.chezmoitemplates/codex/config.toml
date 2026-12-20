@@ -116,7 +116,7 @@ SNOWFLAKE_AUTH_FORCE_SERVER = "true"
 
 [tui]
 copy_on_select = "always"
-status_line = ["model-with-reasoning", "git-branch", "context-used", "context-window-size", "current-dir", "five-hour-limit", "thread-id"]
+status_line = ["model-with-reasoning", "project-name", "git-branch", "context-remaining"]
 
 [mcp_servers.openaiDeveloperDocs]
 enabled = true

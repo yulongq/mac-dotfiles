@@ -235,8 +235,7 @@ enabled = true
         self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["surface"], "#24283b")
         self.assertEqual(config["desktop"]["appearanceDarkChromeTheme"]["accent"], "#7aa2f7")
         self.assertEqual(config["tui"]["status_line"], [
-            "model-with-reasoning", "git-branch", "context-used", "context-window-size",
-            "current-dir", "five-hour-limit", "thread-id",
+            "model-with-reasoning", "project-name", "git-branch", "context-remaining",
         ])
         # Equal values must preserve existing text, including harmless formatting.
         claude.write_text(json.dumps(settings, indent=4) + "\n")
