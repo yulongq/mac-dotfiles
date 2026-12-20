@@ -198,3 +198,6 @@ enabled = false
 
 [plugins."visualize@openai-bundled"]
 enabled = true
+
+[plugins."plan@openai-bundled"]
+enabled = true

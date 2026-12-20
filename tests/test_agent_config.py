@@ -237,6 +237,7 @@ enabled = true
         self.assertEqual(config["tui"]["status_line"], [
             "model-with-reasoning", "project-name", "git-branch", "context-remaining",
         ])
+        self.assertTrue(config["plugins"]["plan@openai-bundled"]["enabled"])
         # Equal values must preserve existing text, including harmless formatting.
         claude.write_text(json.dumps(settings, indent=4) + "\n")
         codex.write_text("# Retain local formatting.\n" + codex.read_text())
