@@ -31,8 +31,12 @@ export all_proxy=socks5://127.0.0.1:6153
 export NO_PROXY="localhost,127.0.0.1,::1"
 export no_proxy="$NO_PROXY"
 
-# Rex renders OSC 8 links, while Claude Code's terminal allowlist omits it.
-[[ "${TERM_PROGRAM:-}" == rex ]] && export FORCE_HYPERLINK=${FORCE_HYPERLINK-1}
+# Claude Code can miss Rex's OSC 8 and kitty graphics support at startup.
+if [[ "${TERM_PROGRAM:-}" == rex ]]; then
+  export FORCE_HYPERLINK=${FORCE_HYPERLINK-1}
+  export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES-1}
+  export CLAUDE_CODE_IMAGE_THUMBNAILS=${CLAUDE_CODE_IMAGE_THUMBNAILS-1}
+fi
 
 # OrbStack contributes completion paths before the interactive shell runs compinit.
 [[ ! -r "$HOME/.orbstack/shell/init.zsh" ]] || source "$HOME/.orbstack/shell/init.zsh"

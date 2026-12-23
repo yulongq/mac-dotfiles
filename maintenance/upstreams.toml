@@ -9,7 +9,7 @@ ref = "refs/heads/main"
 # Its tree differs from 80a14261442bdb07d1574724ac50fb3e2be2e601 only in
 # compaction-reminder.md, agents/tools.md, and CONCEPTS.md; those differences
 # and the following 52 commits were reviewed. Ciphertext and brew.env stayed opaque.
-observed_revision = "422131c9210c731193acd98c1264f031cbaa9444"
+observed_revision = "e928690390f95b9697e0a02a0770ff56dd56c72a"
 reviewed_through = "422131c9210c731193acd98c1264f031cbaa9444"
 
 [sources.joshukraine]
@@ -157,3 +157,24 @@ revision = "422131c9210c731193acd98c1264f031cbaa9444"
 change = "Narrow the Claude .env.local read deny"
 reason = "The current .env.local* pattern also matches ordinary templates such as .env.local.example. Narrowing it changes the permission system and was not separately authorized."
 revisit_when = "On explicit authorization for this rule, verify with isolated synthetic inputs that exact environment files remain denied and ordinary templates are readable without weakening other protected-input rules."
+
+[[pending]]
+source = "liby"
+revision = "cf8e04fdd18474c9be89876ac393b2b3c0ca95a3"
+change = "Select Codex memory v2 across clients"
+reason = "Both the standalone and desktop-bundled clients report v2Ready=false. Forcing a switch would stop using the existing v1 context."
+revisit_when = "When memory/status reports v2Ready=true in both clients, verify continuity of the selected memory and fresh-session loading before switching."
+
+[[pending]]
+source = "liby"
+revision = "e928690390f95b9697e0a02a0770ff56dd56c72a"
+change = "Keep disabled entries for undeclared Codex plugins"
+reason = "The installed plugin table matches the managed selection. The Desktop reinstallation loop has not been reproduced here."
+revisit_when = "If Desktop re-enables an undeclared plugin after a clean apply, check the affected plugin across a restart and verify that the managed choices survive."
+
+[[pending]]
+source = "liby"
+revision = "f2128cf62b93847eb8cbdedbc7e9078dd27a3022"
+change = "Verify image delivery in Rex with Claude Code"
+reason = "The shell defaults and image instructions can be deployed independently of the CLI. The executable is absent and the selected classic renderer can omit thumbnails."
+revisit_when = "When Claude Code is available, inspect a local image in a fresh Rex session and verify the path in classic mode and thumbnail rendering in fullscreen mode."

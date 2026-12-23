@@ -329,6 +329,23 @@ elif tool == "rex" and "skill" in args:
             lines[1:],
         )
 
+    def test_claude_image_defaults_in_rex(self):
+        for terminal, overrides, expected in (
+            ("rex", {}, "1 1"),
+            ("rex", {"CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "0"}, "0 1"),
+            ("rex", {"CLAUDE_CODE_IMAGE_THUMBNAILS": "0"}, "1 0"),
+            ("Apple_Terminal", {}, "unset unset"),
+        ):
+            with self.subTest(terminal=terminal, overrides=overrides):
+                result = run(
+                    "/bin/zsh", "-fc", 'source "$1"; exec /bin/sh -c "$2"',
+                    "_", str(self.destination / ".config/zsh/environment.zsh"),
+                    'echo "${CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset} ${CLAUDE_CODE_IMAGE_THUMBNAILS-unset}"',
+                    env={"HOME": str(self.destination), "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+                         "TERM_PROGRAM": terminal, **overrides},
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_shell_contract_with_pinned_plugins(self):
         for name in ("node", "npm", "nvim"):
             executable = self.destination / ".asdf/shims" / name

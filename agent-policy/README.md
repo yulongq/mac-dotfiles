@@ -74,6 +74,8 @@ Removing a managed skill requires source deletion and a rebuild with `scripts/in
 
 Release metadata records the upstream version compared, not byte identity with an unmodified vendor skill. Local routing and authorization remain part of the managed source. Run `scripts/check-skill-versions` after upgrading a covered CLI; a mismatch is evidence that its recorded release needs review, not that every skill instruction is obsolete.
 
+For verbatim imports, [external-skills.toml](../maintenance/external-skills.toml) pins each upstream file by commit and the SHA-256 of its exact bytes. Compare an update with the pinned file, check the license, then update the copy, source URL, digest, and any release version together. `scripts/validate` checks the snapshots offline. The Orca hashes cover its discovery files. The selected Orca executable supplies the full guides at runtime.
+
 The terminal skills retain Herdr and Rex together. `herdr` and `orc` route unnamed visible work by the caller's terminal environment and respect an explicit terminal choice. Rex's vendor stub loads its installed guide. The vendor-generated tldraw skill is retained unchanged; its application and external helper remain vendor-owned prerequisites. Compare vendor-written copies with source before rebuilding the registry after an application update.
 
 The `tradingview` skill routes relevant financial research to the connected TradingView MCP for market data, fundamentals, documents, and macro series before generic data searches. It requires the connector to be available in the consuming Agent host; the skill does not configure the connection. Primary-source verification and explicit source restrictions still apply.

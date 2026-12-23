@@ -1,12 +1,26 @@
-"""Check installed CLI versions without package-manager or account access."""
+"""Check external skill snapshots and CLI versions offline."""
 
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 from test_dotfiles import ROOT
+
+
+class ExternalSkillTests(unittest.TestCase):
+    def test_external_skill_snapshots(self):
+        skills = tomllib.loads((ROOT / "maintenance/external-skills.toml").read_text())["skills"]
+        self.assertTrue(skills)
+        for name, pin in skills.items():
+            with self.subTest(skill=name):
+                source = ROOT / "agent-policy/dot_agents/exact_skills" / name / "SKILL.md"
+                self.assertRegex(pin["source"], rf"/blob/[0-9a-f]{{40}}/(?:.*/)?{name}/SKILL\.md$")
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), pin["sha256"])
+                self.assertTrue((ROOT / pin["license"]).is_file())
 
 
 class SkillVersionTests(unittest.TestCase):
