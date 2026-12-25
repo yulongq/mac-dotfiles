@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -83,6 +84,15 @@ class DotfilesTests(unittest.TestCase):
                 self.assertNotIn(name, expected, f"Duplicate abbreviation: {name}")
                 expected[name] = entry["command"]
         self.assertEqual(self.expansions(self.destination, list(expected)), list(expected.values()))
+
+    def test_codex_abbreviations_use_saved_settings(self):
+        c, c1 = self.expansions(self.destination, ["c", "c1"])
+        for command in (c, c1):
+            with self.subTest(command=command):
+                args = shlex.split(command)
+                self.assertNotIn("-c", args)
+                self.assertNotIn("--config", args)
+        self.assertRegex(c1, r"(?:^|\s)(?:-p |--profile[ =])c1(?:\s|$)")
 
     def test_abbreviation_literal_rendering(self):
         command = 'printf \'%s\\n\' "$HOME" "$(touch "$HOME/SHOULD_NOT_EXIST")" *.md'

@@ -72,7 +72,9 @@ class AgentHookTests(unittest.TestCase):
         self.assertEqual(requirements["default_permissions"], config["default_permissions"])
         self.assertEqual(requirements["allowed_approval_policies"], [config["approval_policy"]])
         self.assertEqual(requirements["allowed_approvals_reviewers"], [config["approvals_reviewer"]])
-        self.assertEqual(requirements["allowed_permission_profiles"], {config["default_permissions"]: True})
+        self.assertEqual(requirements["allowed_permission_profiles"], {
+            config["default_permissions"]: True, ":read-only": True,
+        })
 
     def test_codex_hook_registration(self):
         requirements = tomllib.loads((POLICY / ".chezmoitemplates/codex/requirements.toml").read_text())

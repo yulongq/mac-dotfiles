@@ -1,0 +1,10 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- $stdin := .chezmoi.stdin -}}
+{{- $current := dict -}}
+{{- if trim $stdin -}}{{- $current = $stdin | fromToml -}}{{- end -}}
+{{- $out := mergeOverwrite (deepCopy $current) (dict "service_tier" "default" "model_reasoning_effort" "xhigh") -}}
+{{- if deepEqual $current $out -}}
+  {{- $stdin -}}
+{{- else -}}
+  {{- $out | toToml -}}
+{{- end -}}

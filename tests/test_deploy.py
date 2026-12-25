@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 
@@ -101,6 +102,17 @@ class DeployTests(unittest.TestCase):
         ).strip()
         self.assertIn("modelRoles.default = " + json.dumps(expected), preview)
         self.assertNotIn("local-only", preview)
+
+    def test_codex_c1_profile_preserves_local_settings(self):
+        profile = self.dest / ".codex/c1.config.toml"
+        profile.parent.mkdir()
+        profile.write_text('service_tier = "fast"\nmodel_reasoning_effort = "low"\n[tui]\nanimations = false\n')
+        self.deploy("apply", "codex")
+        self.assertEqual(tomllib.loads(profile.read_text()), {
+            "service_tier": "default", "model_reasoning_effort": "xhigh", "tui": {"animations": False},
+        })
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.deploy("diff", "codex").stdout, "")
 
     def test_switching_one_agent_preserves_existing_siblings(self):
         (self.dest / ".agents/skills").mkdir(parents=True)

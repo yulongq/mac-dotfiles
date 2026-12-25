@@ -4,6 +4,7 @@ allowed_approvals_reviewers = ["auto_review"]
 
 [allowed_permission_profiles]
 development = true
+":read-only" = true
 
 [features]
 hooks = true

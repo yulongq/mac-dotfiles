@@ -47,7 +47,7 @@ TOOLS = {
                "Claude Code, jq, Gitleaks, Herdr's agent-state hook and the shared .agents/skills registry"),
     "claude-account": (".claude.json",
                        "Claude Code account state; preserves host account fields and undeclared MCP servers"),
-    "codex": (".codex/AGENTS.md .codex/managed-hooks .codex/config.toml",
+    "codex": (".codex/AGENTS.md .codex/managed-hooks .codex/config.toml .codex/c1.config.toml",
               "Codex CLI; review /etc/codex/requirements.toml, managed MCP servers and permission ownership"),
     "codex-browser": (".codex/browser/config.toml",
                       "Codex Browser Use; sets approval_mode=never_ask and full_cdp_access_enabled=true"),

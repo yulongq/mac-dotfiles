@@ -3,10 +3,10 @@ abbreviations:
   # General UNIX commands
   unix:
     c:
-      command: "codex -m gpt-6.3-astra -c service_tier=priority"
-      description: "Start Codex with GPT-6.3 Astra at Fast speed"
+      command: "codex -m gpt-6.3-astra"
+      description: "Start Codex with GPT-6.3 Astra at the configured speed"
     c1:
-      command: "codex -m gpt-6.2-sol -c service_tier=default -c model_reasoning_effort=xhigh"
+      command: "codex -m gpt-6.2-sol -p c1"
       description: "Start Codex with GPT-6.2 Sol at Standard speed and xhigh reasoning"
     cv:
       command: "command -v"

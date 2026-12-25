@@ -40,6 +40,8 @@ The live home was missing `~/Brewfile` and the managed `new-branch` skill despit
 
 ## Inherited permission rules
 
+**Check each thread's requested permissions when diagnosing Codex warnings.** Automatic title generation requests `:read-only` after the first message. A host that allowed the main thread's Full Access profile but omitted `:read-only` fell back to `development` for the title thread. The TUI logged `failed to start title-generation thread` when its read-only check failed. Checking `/warnings` before sending a message misses that path.
+
 **Check effective permission rules before grouping deployment targets, and trace inherited rules before treating them as host decisions.** Claude Code matches Bash deny patterns against the whole command text, so naming a target can block a read-only preview. Check the live rule and its managed source when a call is denied; continue independent authorized targets while leaving the blocked target pending. Permission changes require separate authorization under the [Agent host requirements](agent-policy/README.md).
 
 The initial import in `367426a` inherited `Bash(*.zprofile*)` and `Edit(~/.zprofile*)` from the `liby` baseline. A home deployment combined the login-profile preview with four other targets, so the Bash deny blocked the whole command. The follow-up also stopped the independent targets. Tracing the import and the recorded migration approval established inherited policy and preservation of existing permissions, not a separate host decision to prohibit that file. The host later explicitly approved retiring both rules from the [managed settings fragment](agent-policy/.chezmoitemplates/claude/settings.json) and live settings.
